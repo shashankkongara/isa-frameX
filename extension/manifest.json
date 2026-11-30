@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "ISA Fill",
+  "name": "ISA FrameX",
   "version": "1.2",
   "description": "Fill the screen on any video player, lock the highest quality on Netflix and YouTube, and see live playback details.",
   "icons": {
@@ -12,7 +12,7 @@
     "storage"
   ],
   "action": {
-    "default_title": "ISA Fill",
+    "default_title": "ISA FrameX",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

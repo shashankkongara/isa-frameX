@@ -69,7 +69,7 @@ function render(r) {
   renderSlider(r);
   document.querySelectorAll('#shapes button').forEach((btn) =>
     btn.classList.toggle('active', s.mode === 'ratio' && Math.abs(Number(btn.dataset.shape) - Number(s.shape)) < 0.005));
-  // Highest quality is offered where ISA Fill knows the player: Netflix and YouTube.
+  // Highest quality is offered where ISA FrameX knows the player: Netflix and YouTube.
   const qSite = r.site === 'netflix' || r.site === 'youtube';
   $('qualityRow').hidden = $('qdiv').hidden = !qSite;
   $('quality').disabled = !qSite; $('quality').checked = r.quality;

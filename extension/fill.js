@@ -1,13 +1,13 @@
-// ISA Fill: black-bar removal (every site) plus the bridge to the popup.
+// ISA FrameX: black-bar removal (every site) plus the bridge to the popup.
 (function () {
   'use strict';
-  if (window.__isaFill) return;
-  window.__isaFill = true;
+  if (window.__isaFrameX) return;
+  window.__isaFrameX = true;
 
   var api = globalThis.browser || globalThis.chrome;
   var WIDE = 2.39;
-  var KEY = 'isafill:' + location.hostname;
-  // Everything ISA Fill may change on the video, so it can be put back exactly.
+  var KEY = 'isaframex:' + location.hostname;
+  // Everything ISA FrameX may change on the video, so it can be put back exactly.
   var PROPS = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'box-sizing', 'flex',
     'position', 'left', 'top', 'right', 'bottom', 'margin-left', 'margin-top', 'margin-right', 'margin-bottom', 'clip-path', 'transition'];
   var EASE = '.42s cubic-bezier(.22,.61,.36,1)';
@@ -160,7 +160,7 @@
   }
 
   // Safari draws protected video (Netflix) on a separate layer that mis-places CSS transforms, so
-  // ISA Fill never uses one: it makes the video element itself bigger and re-centres it with plain
+  // ISA FrameX never uses one: it makes the video element itself bigger and re-centres it with plain
   // layout (size + relative/absolute offsets), which every browser's video layer follows correctly.
   var lastKey = '';
 
@@ -401,12 +401,12 @@
       setState(c);
     }
     if (msg.cmd === 'quality') {
-      try { localStorage.setItem('isaFillQuality', msg.on ? 'on' : 'off'); } catch (e) { /* ignore */ }
+      try { localStorage.setItem('isaFrameXQuality', msg.on ? 'on' : 'off'); } catch (e) { /* ignore */ }
       setTimeout(function () { location.reload(); }, 50);
     }
     askPage().then(function (page) {
       var quality = true;
-      try { quality = localStorage.getItem('isaFillQuality') !== 'off'; } catch (e) { /* default on */ }
+      try { quality = localStorage.getItem('isaFrameXQuality') !== 'off'; } catch (e) { /* default on */ }
       var g = currentGeom(v), ratioZoom = {};
       if (g) RATIOS.forEach(function (r) { ratioZoom[r.toFixed(4)] = zoomFor(r, g); });
       var now = zoomNow(g);
@@ -427,7 +427,7 @@
     var parent = document.fullscreenElement || document.webkitFullscreenElement || document.documentElement;
     if (parent.tagName === 'VIDEO') parent = document.documentElement;
     if (toast.parentNode !== parent) parent.appendChild(toast);
-    toast.textContent = 'ISA Fill · ' + Math.round(z * 100) + '%';
+    toast.textContent = 'ISA FrameX · ' + Math.round(z * 100) + '%';
     toast.style.opacity = '1';
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.style.opacity = '0'; }, 900);
@@ -455,7 +455,7 @@
     showZoom(z);
   }
 
-  // ---------- ISA Fill button inside the video player ----------
+  // ---------- ISA FrameX button inside the video player ----------
   // Sits in the site's own control bar on YouTube and Netflix, and floats over the video everywhere else.
   // Click: fill the player (or switch off). Scroll on it: zoom 5% per step from the centre.
   // Built from DOM nodes, never HTML strings: sites such as YouTube block HTML strings (Trusted Types).
@@ -483,8 +483,8 @@
   function makeButton() {
     var b = document.createElement('button');
     b.type = 'button';
-    b.className = 'isa-fill-btn';
-    b.setAttribute('aria-label', 'ISA Fill');
+    b.className = 'isa-framex-btn';
+    b.setAttribute('aria-label', 'ISA FrameX');
     b.appendChild(makeIcon());
     b.addEventListener('click', function (e) {
       e.preventDefault(); e.stopPropagation();
@@ -526,7 +526,7 @@
     if (tip.parentNode !== parent) parent.appendChild(tip);
     var on = state.fill;
     while (tip.firstChild) tip.removeChild(tip.firstChild);
-    var title = el('div', '', 'ISA Fill');
+    var title = el('div', '', 'ISA FrameX');
     if (on) title.appendChild(el('span', 'color:#c4b5fd;margin-left:6px', Math.round(currentZoom() * 100) + '%'));
     var chips = el('div', 'display:flex;gap:6px;margin-top:6px;font-weight:500;font-size:11.5px;color:#d4d4d8');
     var chip = 'border:1px solid #3f3f46;border-radius:6px;padding:2px 7px';
@@ -548,20 +548,20 @@
   }
 
   function addStyles() {
-    if (document.getElementById('isa-fill-style')) return;
+    if (document.getElementById('isa-framex-style')) return;
     var st = document.createElement('style');
-    st.id = 'isa-fill-style';
+    st.id = 'isa-framex-style';
     st.textContent =
-      '.isa-fill-btn{color:#fff;cursor:pointer;background:none;border:0;margin:0;opacity:.95}' +
-      '.isa-fill-btn:hover{opacity:1}.isa-fill-btn svg{pointer-events:none;overflow:visible}' +
-      '.isa-fill-btn .isa-pic{transform-box:fill-box;transform-origin:center;transform:scale(.55,.5);' +
+      '.isa-framex-btn{color:#fff;cursor:pointer;background:none;border:0;margin:0;opacity:.95}' +
+      '.isa-framex-btn:hover{opacity:1}.isa-framex-btn svg{pointer-events:none;overflow:visible}' +
+      '.isa-framex-btn .isa-pic{transform-box:fill-box;transform-origin:center;transform:scale(.55,.5);' +
       'transition:transform .42s cubic-bezier(.22,.61,.36,1)}' +
-      '.isa-fill-btn.isa-on .isa-pic{transform:scale(1)}' +
-      '.isa-fill-btn.isa-on{color:#c4b5fd}' +
-      '.isa-fill-float{position:fixed;z-index:2147483646;width:40px;height:40px;border-radius:10px;padding:8px;' +
+      '.isa-framex-btn.isa-on .isa-pic{transform:scale(1)}' +
+      '.isa-framex-btn.isa-on{color:#c4b5fd}' +
+      '.isa-framex-float{position:fixed;z-index:2147483646;width:40px;height:40px;border-radius:10px;padding:8px;' +
       'display:flex;align-items:center;justify-content:center;' +
       'background:rgba(18,18,22,.72);border:1px solid rgba(255,255,255,.15);transition:opacity .2s;backdrop-filter:blur(6px)}' +
-      '.isa-fill-float svg{width:22px;height:22px}';
+      '.isa-framex-float svg{width:22px;height:22px}';
     (document.head || document.documentElement).appendChild(st);
   }
 
@@ -579,7 +579,7 @@
       var wrap = nf;   // Netflix wraps each button in its own box; climb to the box that sits in the row
       while (wrap.parentElement && wrap.parentElement.children.length === 1) wrap = wrap.parentElement;
       var prev = wrap.previousElementSibling;
-      while (prev && prev.classList && prev.classList.contains('isa-fill-part')) prev = prev.previousElementSibling;
+      while (prev && prev.classList && prev.classList.contains('isa-framex-part')) prev = prev.previousElementSibling;
       var spacer = prev && !prev.querySelector('button') && prev.getBoundingClientRect().width > 0 ? prev : null;
       return { parent: wrap.parentElement, before: wrap, ref: nf, cls: nf.className, wrap: wrap !== nf ? wrap : null, spacer: spacer };
     }
@@ -598,7 +598,7 @@
     if (s && s.parent) {
       floating = false;
       btn.style.cssText = '';
-      btn.className = s.cls + ' isa-fill-btn' + (state.fill ? ' isa-on' : '');
+      btn.className = s.cls + ' isa-framex-btn' + (state.fill ? ' isa-on' : '');
       if (s.ref) {
         // Same box as the full screen button, icon centred the same way.
         var rr = s.ref.getBoundingClientRect(), rs = getComputedStyle(s.ref), icon = s.ref.querySelector('svg');
@@ -617,8 +617,8 @@
       }
       var node = btn;
       if (s.wrap) {
-        var holder = btn.parentElement && btn.parentElement.classList.contains('isa-fill-wrap') ? btn.parentElement : document.createElement('div');
-        holder.className = s.wrap.className + ' isa-fill-wrap isa-fill-part';
+        var holder = btn.parentElement && btn.parentElement.classList.contains('isa-framex-wrap') ? btn.parentElement : document.createElement('div');
+        holder.className = s.wrap.className + ' isa-framex-wrap isa-framex-part';
         holder.style.cssText = s.wrap.style.cssText;
         if (btn.parentElement !== holder) holder.appendChild(btn);
         node = holder;
@@ -626,9 +626,9 @@
       var gap = null;
       if (s.spacer) {
         gap = spacerEl && spacerEl.isConnected ? spacerEl : (spacerEl = s.spacer.cloneNode(true));
-        gap.classList.add('isa-fill-part');
+        gap.classList.add('isa-framex-part');
       }
-      // Order in the row: ... [their spacer] [ISA Fill] [copied spacer] [full screen]
+      // Order in the row: ... [their spacer] [ISA FrameX] [copied spacer] [full screen]
       var after = gap || s.before;
       if (gap && (gap.parentNode !== s.parent || gap.nextSibling !== s.before)) s.parent.insertBefore(gap, s.before);
       if (node.parentNode !== s.parent || node.nextSibling !== after) s.parent.insertBefore(node, after);
@@ -638,12 +638,12 @@
     if (!floating) {
       floating = true;
       if (spacerEl && spacerEl.parentNode) spacerEl.parentNode.removeChild(spacerEl);
-      if (btn.parentElement && btn.parentElement.classList.contains('isa-fill-wrap')) {
+      if (btn.parentElement && btn.parentElement.classList.contains('isa-framex-wrap')) {
         var h = btn.parentElement; if (h.parentNode) h.parentNode.removeChild(h);
       }
       btn.style.cssText = '';
       var sv = btn.querySelector('svg'); if (sv) sv.style.cssText = '';
-      btn.className = 'isa-fill-btn isa-fill-float' + (state.fill ? ' isa-on' : '');
+      btn.className = 'isa-framex-btn isa-framex-float' + (state.fill ? ' isa-on' : '');
       btn.style.opacity = '0';
     }
     var parent = document.fullscreenElement || document.webkitFullscreenElement || document.documentElement;

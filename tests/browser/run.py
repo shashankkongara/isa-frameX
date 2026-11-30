@@ -20,15 +20,15 @@ with sync_playwright() as p:
         pg.route('https://www.netflix.com/**',handle)
         pg.add_init_script(shim)
         # watch for any floating button and record when the ISA button appears relative to the bar
-        pg.add_init_script("""window.__float=0;new MutationObserver(()=>{if(document.querySelector('.isa-fill-float'))window.__float++;}).observe(document,{childList:true,subtree:true,attributes:true});""")
+        pg.add_init_script("""window.__float=0;new MutationObserver(()=>{if(document.querySelector('.isa-framex-float'))window.__float++;}).observe(document,{childList:true,subtree:true,attributes:true});""")
         pg.goto(f'https://www.netflix.com/watch/1?layout={layout}')
         pg.add_script_tag(content=fill)
         pg.wait_for_function("document.querySelector('video').readyState>=2")
         pg.wait_for_timeout(1300)   # bar appears at 1s
         # is the button in the bar, spaced like the others?
-        place=pg.evaluate("""()=>{const bar=document.getElementById('bar');const kids=[...bar.children].map(c=>{const r=c.getBoundingClientRect();return [c.className.split(' ').filter(x=>x!=='isa-fill-part').join('.')||c.tagName, Math.round(r.left), Math.round(r.width), c.querySelector('button')?c.querySelector('button').getAttribute('data-uia')||'isa':''];});return kids;}""")
+        place=pg.evaluate("""()=>{const bar=document.getElementById('bar');const kids=[...bar.children].map(c=>{const r=c.getBoundingClientRect();return [c.className.split(' ').filter(x=>x!=='isa-framex-part').join('.')||c.tagName, Math.round(r.left), Math.round(r.width), c.querySelector('button')?c.querySelector('button').getAttribute('data-uia')||'isa':''];});return kids;}""")
         # click: sample centre and width every frame through the glide
-        anim=pg.evaluate("""async()=>{const v=document.querySelector('video');const b=document.querySelector('.isa-fill-btn');
+        anim=pg.evaluate("""async()=>{const v=document.querySelector('video');const b=document.querySelector('.isa-framex-btn');
           const c0=(r=>[r.left+r.width/2,r.top+r.height/2])(v.getBoundingClientRect());
           const sample=async ms=>{const out=[];const t0=performance.now();await new Promise(res=>{(function f(){const r=v.getBoundingClientRect();out.push([performance.now()-t0,r.width,r.left+r.width/2-c0[0],r.top+r.height/2-c0[1]]);if(performance.now()-t0<ms)requestAnimationFrame(f);else res();})();});return out;};
           b.click(); const on=await sample(600); await new Promise(r=>setTimeout(r,200)); b.click(); const off=await sample(700);
@@ -39,7 +39,7 @@ with sync_playwright() as p:
             maxCentreDriftOn:+maxDrift(on).toFixed(2),maxCentreDriftOff:+maxDrift(off).toFixed(2),smoothOn:mono(on,true),smoothOff:mono(off,false),
             backW:Math.round(off[off.length-1][1]),inlineAfterOff:st};}""")
         pg.wait_for_timeout(3200)  # bar removed at 3s, back at 4s
-        later=pg.evaluate("()=>({float:window.__float, inBar:!!document.querySelector('#bar .isa-fill-btn')})")
+        later=pg.evaluate("()=>({float:window.__float, inBar:!!document.querySelector('#bar .isa-framex-btn')})")
         results[layout]={'row':place,'anim':anim,'later':later}
         pg.close()
     b.close()

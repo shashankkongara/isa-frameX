@@ -1,4 +1,4 @@
-// ISA Fill: runs inside the Netflix or YouTube page (where the site's own player lives).
+// ISA FrameX: runs inside the Netflix or YouTube page (where the site's own player lives).
 // 1. Max quality: when the player decodes its stream list, keep only the highest-bitrate stream of each
 //    format, so adaptive streaming has nothing lower to fall back to. It only removes options: it adds
 //    no streams, fakes no device abilities, leaves DRM alone and sends nothing anywhere.
@@ -68,12 +68,12 @@
 
   if (typeof module !== 'undefined') { module.exports = { topPerProfile: topPerProfile, process: process }; return; }
 
-  if (root.__isaFillPage) return;
-  root.__isaFillPage = true;
-  if (document.documentElement) document.documentElement.setAttribute('data-isa-fill', '1');
+  if (root.__isaFrameXPage) return;
+  root.__isaFrameXPage = true;
+  if (document.documentElement) document.documentElement.setAttribute('data-isa-framex', '1');
 
   var lock = true;
-  try { lock = localStorage.getItem('isaFillQuality') !== 'off'; } catch (e) { /* stays on */ }
+  try { lock = localStorage.getItem('isaFrameXQuality') !== 'off'; } catch (e) { /* stays on */ }
   var list = null;  // the latest stream list
   var codecs = { video: '', audio: '' };
 
@@ -82,7 +82,7 @@
     var data = parse.apply(this, arguments);
     if (typeof source === 'string' && source.length > 2000 &&
         (source.indexOf('ideoTracks') !== -1 || source.indexOf('ideo_tracks') !== -1)) {
-      try { var info = process(data, lock); if (info) list = info; } catch (e) { console.warn('[ISA Fill]', e); }
+      try { var info = process(data, lock); if (info) list = info; } catch (e) { console.warn('[ISA FrameX]', e); }
     }
     return data;
   };
@@ -174,9 +174,9 @@
 
   // ---------- Netflix: its own playback stats panel ----------
   // Netflix's player has a stats panel (Control+Option+Shift+D) that reports what is actually playing:
-  // bitrate, VMAF, frame rate, codecs. While the popup is open, ISA Fill opens it, keeps it invisible,
+  // bitrate, VMAF, frame rate, codecs. While the popup is open, ISA FrameX opens it, keeps it invisible,
   // reads it, and closes it again a few seconds after the popup closes. This works even when the stream
-  // list was loaded before ISA Fill (for example when Netflix reuses it after navigating within the site).
+  // list was loaded before ISA FrameX (for example when Netflix reuses it after navigating within the site).
   var IS_NETFLIX = /(^|\.)netflix\.com$/.test(location.hostname);
   var statsOpenedByUs = false, statsHidden = [], lastAsk = 0, statsCache = null;
   var STATS_TEXT = /Playing bitrate \(a\/v\)/;
