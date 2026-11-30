@@ -28,7 +28,9 @@ function render(r) {
     return;
   }
   const s = r.state, b = r.basic || {}, p = r.page || {};
-  live.className = 'live on'; live.querySelector('span').textContent = 'Playing';
+  const SITE_NAME = { netflix: 'Netflix', youtube: 'YouTube' };
+  live.className = 'live on';
+  live.querySelector('span').textContent = 'Playing · ' + (SITE_NAME[r.site] || (r.host || '').replace(/^www\./, ''));
 
   // hero
   const w = p.width || b.width, h = p.height || b.height;
@@ -42,7 +44,10 @@ function render(r) {
     set('kbps', mbps ? (p.kbps / 1000).toFixed(p.kbps >= 10000 ? 1 : 2) : String(Math.round(p.kbps)));
     set('kbpsUnit', mbps ? 'Mbps' : 'kbps');
   } else { set('kbps', '–'); set('kbpsUnit', ''); }
-  set('vmaf', p.vmaf ? String(p.vmaf) : '–');
+  // VMAF where the site publishes it (Netflix); otherwise the site's quality level (YouTube).
+  if (p.vmaf) { set('vmafLabel', 'VMAF'); set('vmaf', String(p.vmaf)); }
+  else if (p.quality) { set('vmafLabel', 'Quality'); set('vmaf', p.quality); }
+  else { set('vmafLabel', 'VMAF'); set('vmaf', '–'); }
   // The stream's own frame rate is exact; the measured one is only a fallback.
   const fps = p.nominalFps || p.fps;
   set('fps', fps ? (Math.abs(fps - Math.round(fps)) < 0.01 ? String(Math.round(fps)) : fps.toFixed(3).replace(/0+$/, '')) : '–');
@@ -52,21 +57,26 @@ function render(r) {
   set('buffer', b.bufferSec != null ? Math.round(b.bufferSec) + ' s' : '–');
   set('dropped', b.frames ? String(b.dropped) + (b.frames ? ' (' + (100 * b.dropped / b.frames).toFixed(1) + '%)' : '') : '–');
   set('audio', [p.audioCodec, p.channels, p.audioKbps ? fmtKbps(p.audioKbps) : ''].filter(Boolean).join(' · ') || '–');
-  set('streams', p.listCaught ? p.kept + ' / ' + p.total : '–');
+  if (p.extra) { set('extraLabel', p.extra.label); set('streams', p.extra.value); }
+  else { set('extraLabel', 'Site'); set('streams', (r.host || '').replace(/^www\./, '') || '–'); }
 
   // controls
   $('fill').disabled = false; $('fill').checked = s.fill;
   const ratioBtn = Array.from(document.querySelectorAll('#shapes button')).find((x) => Math.abs(Number(x.dataset.shape) - Number(s.shape)) < 0.005);
-  const ratioName = s.mode === 'zoom' ? 'custom zoom' : ratioBtn ? ratioBtn.textContent : '';
+  const ratioName = s.mode === 'zoom' ? 'custom zoom' : s.mode === 'fill' ? 'auto fill' : ratioBtn ? ratioBtn.textContent : '';
   set('zoom', s.fill ? 'On · ' + ratioName : 'Off · switch on to start at 16:9');
   $('shapes').classList.toggle('off', !s.fill);
   renderSlider(r);
   document.querySelectorAll('#shapes button').forEach((btn) =>
-    btn.classList.toggle('active', s.mode !== 'zoom' && Math.abs(Number(btn.dataset.shape) - Number(s.shape)) < 0.005));
-  $('qualityRow').hidden = $('qdiv').hidden = !r.netflix;
-  $('quality').disabled = !r.netflix; $('quality').checked = r.quality;
-  set('qsub', !r.quality ? 'Off · Netflix picks quality itself'
-    : p.listCaught ? 'On · best stream of each format' : 'On · reload the page to apply');
+    btn.classList.toggle('active', s.mode === 'ratio' && Math.abs(Number(btn.dataset.shape) - Number(s.shape)) < 0.005));
+  // Highest quality is offered where ISA Fill knows the player: Netflix and YouTube.
+  const qSite = r.site === 'netflix' || r.site === 'youtube';
+  $('qualityRow').hidden = $('qdiv').hidden = !qSite;
+  $('quality').disabled = !qSite; $('quality').checked = r.quality;
+  const siteName = SITE_NAME[r.site] || 'the site';
+  set('qsub', !r.quality ? 'Off · ' + siteName + ' picks quality itself'
+    : r.site === 'youtube' ? 'On · always the top resolution'
+    : p.listCaught ? 'On · best stream of each format' : 'On · applies after reloading the page');
 }
 
 // ---------- zoom slider ----------

@@ -1,15 +1,19 @@
-// Netflix Max: black-bar removal (every site) plus the bridge to the popup.
+// ISA Fill: black-bar removal (every site) plus the bridge to the popup.
 (function () {
   'use strict';
-  if (window.__netflixMax) return;
-  window.__netflixMax = true;
+  if (window.__isaFill) return;
+  window.__isaFill = true;
 
   var api = globalThis.browser || globalThis.chrome;
   var WIDE = 2.39;
-  var KEY = 'netflixmax:' + location.hostname;
-  // Everything Netflix Max may change on the video, so it can be put back exactly.
+  var KEY = 'isafill:' + location.hostname;
+  // Everything ISA Fill may change on the video, so it can be put back exactly.
   var PROPS = ['width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'box-sizing', 'flex',
-    'position', 'left', 'top', 'right', 'bottom', 'margin-right', 'margin-bottom', 'clip-path'];
+    'position', 'left', 'top', 'right', 'bottom', 'margin-left', 'margin-top', 'margin-right', 'margin-bottom', 'clip-path', 'transition'];
+  var EASE = '.42s cubic-bezier(.22,.61,.36,1)';
+  var TRANSITION = ['width', 'height', 'left', 'top', 'margin-right', 'margin-bottom'].map(function (p) {
+    return p + ' ' + EASE;
+  }).join(', ');
 
   // Off by default. mode 'ratio': zoom to remove bars for `shape`; mode 'zoom': manual zoom (1 = 100%).
   var state = { fill: false, mode: 'ratio', shape: 16 / 9, zoom: 1 };
@@ -47,13 +51,43 @@
   }
 
   function restore() {
+    clearTimeout(offTimer);
     if (!original) return;
     var el = original.el;
     PROPS.forEach(function (p) {
       var o = original.values[p];
       if (o[0]) el.style.setProperty(p, o[0], o[1]); else el.style.removeProperty(p);
     });
+    if (original.box) {
+      var b = original.box;
+      if (b.value[0]) b.el.style.setProperty('overflow', b.value[0], b.value[1]); else b.el.style.removeProperty('overflow');
+    }
     original = null;
+    base = null;
+  }
+
+  // The player box hides what spills out of it, so the zoom stays inside the player while it animates.
+  function clipTo(boxEl) {
+    if (!original || !boxEl || original.box) return;
+    var ov = getComputedStyle(boxEl).overflow;
+    if (ov === 'hidden' || ov === 'clip') return;
+    original.box = { el: boxEl, value: [boxEl.style.getPropertyValue('overflow'), boxEl.style.getPropertyPriority('overflow')] };
+    boxEl.style.setProperty('overflow', 'hidden', 'important');
+  }
+
+  // Switching off: glide back to the page's own size, then hand the video back untouched.
+  var offTimer = 0;
+  function animateOff() {
+    if (!original || !base || original.el !== video) { restore(); return; }
+    var b = base;
+    setStyle(video, 'transition', TRANSITION);
+    setStyle(video, 'width', px(b.ew)); setStyle(video, 'height', px(b.eh));
+    setStyle(video, 'left', px(b.pinX != null ? b.pinX : b.baseX)); setStyle(video, 'top', px(b.pinY != null ? b.pinY : b.baseY));
+    if (b.flow) {
+      setStyle(video, 'margin-right', b.mr); setStyle(video, 'margin-bottom', b.mb);
+    }
+    clearTimeout(offTimer);
+    offTimer = setTimeout(function () { if (!state.fill) restore(); }, 460);
   }
 
   // ---------- measuring bars that are part of the picture ----------
@@ -109,7 +143,7 @@
   // The player area to cover: the video's own box, or a larger box around it (the player) when that
   // box is centred on the video and no bigger than the window.
   function playerArea(v) {
-    var area = { w: v.offsetWidth, h: v.offsetHeight };
+    var area = { w: v.offsetWidth, h: v.offsetHeight, el: null };
     var c = centre(v), el = v.parentElement, steps = 0;
     var maxW = innerWidth + 2, maxH = innerHeight + 2;
     while (el && el !== document.body && el !== document.documentElement && steps++ < 10) {
@@ -117,7 +151,7 @@
       if (w >= area.w - 1 && h >= area.h - 1 && w <= maxW && h <= maxH) {
         var ec = centre(el);
         if (Math.abs(ec[0] - c[0]) <= Math.max(4, w * 0.02) && Math.abs(ec[1] - c[1]) <= Math.max(4, h * 0.02)) {
-          area = { w: w, h: h };
+          area = { w: w, h: h, el: el };
         }
       }
       el = el.parentElement;
@@ -126,92 +160,107 @@
   }
 
   // Safari draws protected video (Netflix) on a separate layer that mis-places CSS transforms, so
-  // Netflix Max never uses one: it makes the video element itself bigger and re-centres it with plain
+  // ISA Fill never uses one: it makes the video element itself bigger and re-centres it with plain
   // layout (size + relative/absolute offsets), which every browser's video layer follows correctly.
   var lastKey = '';
 
   function px(n) { return n.toFixed(2) + 'px'; }
 
-  function apply() {
-    var v = pickVideo();
-    if (v !== video) { restore(); video = v; lastKey = ''; }
-    if (!video || !state.fill || !video.videoWidth) { restore(); lastKey = ''; info = ''; return; }
+  // Layout measured before we changed anything, reused between zoom steps so each step can glide from
+  // the current size instead of snapping back to 100% first.
+  var base = null, offPending = false;
 
-    // Skip the work when nothing relevant changed and our size is still in place.
-    var parent = video.parentElement;
-    var src = video.currentSrc || video.src || '';
-    var cr = video.videoWidth / video.videoHeight;
-    if (measured && measured.ratio && measured.src === src) cr = measured.ratio;
-    // Netflix and other protected video can't be measured, so assume a 2.39:1 widescreen film.
-    // Picture can't be measured (Netflix): use the aspect ratio chosen in the popup.
-    if (!readable(src) && state.shape > 0) cr = state.shape;
-    var key = [state.mode, state.zoom, state.shape, cr.toFixed(4), video.videoWidth, video.videoHeight, innerWidth, innerHeight,
-      parent ? parent.clientWidth + 'x' + parent.clientHeight : '',
+  function layoutKey(v) {
+    var p = v.parentElement;
+    return [v.videoWidth, v.videoHeight, innerWidth, innerHeight, p ? p.clientWidth + 'x' + p.clientHeight : '',
       !!(document.fullscreenElement || document.webkitFullscreenElement)].join('|');
-    if (key === lastKey && original && original.el === video && video.style.getPropertyValue('width') === original.width) return;
+  }
 
-    restore(); // measure the page's own layout
-    var ew = video.offsetWidth, eh = video.offsetHeight;
-    if (!ew || !eh) return;
-    var vr = video.videoWidth / video.videoHeight;
-
-    // How the picture is drawn inside the element, and the real image inside that picture.
-    var fit = getComputedStyle(video).objectFit;
-    var dr = fit === 'fill' ? ew / eh : vr;
-    var dcr = cr * dr / vr;
-    var pw, ph;
+  function measureBase(v, cr, lk) {
+    restore();                         // the page's own layout (instant, nothing painted in between)
+    var ew = v.offsetWidth, eh = v.offsetHeight;
+    if (!ew || !eh) return null;
+    var vr = v.videoWidth / v.videoHeight, cs = getComputedStyle(v), fit = cs.objectFit;
+    var dr = fit === 'fill' ? ew / eh : vr, pw, ph;
     if (fit === 'fill') { pw = ew; ph = eh; }
     else if (fit === 'cover') { pw = Math.max(ew, eh * dr); ph = pw / dr; }
     else { pw = Math.min(ew, eh * dr); ph = pw / dr; }
-    var area = playerArea(video);
-    geom = { pw: pw, ph: ph, dr: dr, vr: vr, area: area };
-    var s = state.mode === 'zoom' ? Math.max(1, state.zoom) : zoomFor(cr);
-    if (!isFinite(s) || s > 4) { info = 'skipped'; lastKey = key; return; }
-    if (s < 1.001) { info = '100%'; lastKey = key; report(); return; } // nothing to do
+    var pos = cs.position, flow = !(pos === 'absolute' || pos === 'fixed');
+    var b = { el: v, lk: lk, ew: ew, eh: eh, c0: centre(v), pos: pos, flow: flow,
+      baseX: (pos === 'absolute' || pos === 'fixed' || pos === 'relative') ? (parseFloat(cs.left) || 0) : 0,
+      baseY: (pos === 'absolute' || pos === 'fixed' || pos === 'relative') ? (parseFloat(cs.top) || 0) : 0,
+      ml: cs.marginLeft || '0px', mt: cs.marginTop || '0px',
+      mr: cs.marginRight || '0px', mb: cs.marginBottom || '0px', area: playerArea(v) };
+    geom = { pw: pw, ph: ph, dr: dr, vr: vr, area: b.area };
+    return b;
+  }
 
-    var c0 = centre(video);
-    var cs = getComputedStyle(video);
-    var pos = cs.position;
-    var W = ew * s, H = eh * s;
+  function apply() {
+    var v = pickVideo();
+    if (v !== video) { restore(); video = v; lastKey = ''; }
+    if (!video || !video.videoWidth) { restore(); lastKey = ''; info = ''; return; }
+    if (!state.fill) {
+      // Glide back once, then let go of the video.
+      if (original && original.el === video && !offPending) { offPending = true; animateOff(); }
+      else if (!original) offPending = false;
+      lastKey = ''; info = '';
+      return;
+    }
+    offPending = false;
+    clearTimeout(offTimer);
+
+    var src = video.currentSrc || video.src || '';
+    var cr = video.videoWidth / video.videoHeight;
+    if (measured && measured.ratio && measured.src === src) cr = measured.ratio;
+    // Picture can't be measured (Netflix): use the aspect ratio chosen in the popup.
+    if (state.mode === 'ratio' && !readable(src) && state.shape > 0) cr = state.shape;
+    var lk = layoutKey(video);
+    var key = [state.mode, state.zoom, state.shape, cr.toFixed(4), lk].join('|');
+    if (key === lastKey && original && original.el === video && video.style.getPropertyValue('width') === original.width) return;
+
+    // Same layout as before: keep our current size and glide to the new one. New layout: measure afresh.
+    var fresh = !(base && base.el === video && base.lk === lk && original && original.el === video);
+    if (fresh) { base = measureBase(video, cr, lk); if (!base) return; }
+    var b = base, area = b.area;
+    var s = state.mode === 'zoom' ? Math.max(1, state.zoom) : state.mode === 'fill' ? fillZoom(geom, src) : zoomFor(cr);
+    if (!isFinite(s) || s > 4) { info = 'skipped'; lastKey = key; return; }
+    if (s < 1.001) {                     // nothing to zoom: go back to the page's own size
+      if (original) { offPending = true; animateOff(); }
+      info = '100%'; lastKey = key; report(); return;
+    }
+    var W = b.ew * s, H = b.eh * s;
+    var big = area.w >= innerWidth * 0.9 && area.h >= innerHeight * 0.9;
 
     remember(video);
-    setStyle(video, 'box-sizing', 'border-box');
-    setStyle(video, 'flex', 'none');
-    ['min-width', 'min-height'].forEach(function (p) { setStyle(video, p, '0px'); });
-    ['max-width', 'max-height'].forEach(function (p) { setStyle(video, p, 'none'); });
-    setStyle(video, 'width', px(W));
-    setStyle(video, 'height', px(H));
-
-    var moveX, moveY, baseX = 0, baseY = 0;
-    if (pos === 'absolute' || pos === 'fixed') {
-      // Keep it anchored by left/top so the size change grows it predictably.
-      baseX = parseFloat(cs.left) || 0; baseY = parseFloat(cs.top) || 0;
-      setStyle(video, 'right', 'auto'); setStyle(video, 'bottom', 'auto');
-    } else {
-      // In normal page flow: keep the space it takes up unchanged, then nudge it with relative offsets.
-      if (pos !== 'relative' && pos !== 'sticky') setStyle(video, 'position', 'relative');
-      if (pos === 'relative') { baseX = parseFloat(cs.left) || 0; baseY = parseFloat(cs.top) || 0; }
-      setStyle(video, 'margin-right', 'calc(' + (cs.marginRight || '0px') + ' - ' + px(W - ew) + ')');
-      setStyle(video, 'margin-bottom', 'calc(' + (cs.marginBottom || '0px') + ' - ' + px(H - eh) + ')');
+    if (!original.started) {
+      // First frame of the zoom: pin the video exactly where the page put it (however the site centred it:
+      // offsets, auto margins, flexbox or transforms), with no transition, so the glide starts from there.
+      original.started = true;
+      setStyle(video, 'transition', 'none');
+      setStyle(video, 'box-sizing', 'border-box');
+      setStyle(video, 'flex', 'none');
+      ['min-width', 'min-height'].forEach(function (p) { setStyle(video, p, '0px'); });
+      ['max-width', 'max-height'].forEach(function (p) { setStyle(video, p, 'none'); });
+      setStyle(video, 'width', px(b.ew)); setStyle(video, 'height', px(b.eh));
+      setStyle(video, 'margin-left', b.ml); setStyle(video, 'margin-top', b.mt);
+      setStyle(video, 'margin-right', b.mr); setStyle(video, 'margin-bottom', b.mb);
+      if (b.flow) { if (b.pos !== 'relative' && b.pos !== 'sticky') setStyle(video, 'position', 'relative'); }
+      else { setStyle(video, 'right', 'auto'); setStyle(video, 'bottom', 'auto'); }
+      setStyle(video, 'left', px(b.baseX)); setStyle(video, 'top', px(b.baseY));
+      // Pinning can move a video the site centred with auto margins or insets: measure and put it back.
+      var pr = video.getBoundingClientRect();
+      b.pinX = b.baseX + (b.c0[0] - (pr.left + pr.width / 2));
+      b.pinY = b.baseY + (b.c0[1] - (pr.top + pr.height / 2));
+      setStyle(video, 'left', px(b.pinX)); setStyle(video, 'top', px(b.pinY));
+      if (!big) {
+        if (area.el) clipTo(area.el);
+        else setStyle(video, 'clip-path', 'inset(0px 0px)');
+      }
+      void video.offsetWidth;            // commit the starting point before the transition begins
     }
-    // The top-left corner stays put while the size grows, so shifting back by half the growth
-    // re-centres it. Then, only if the page's own measurements look trustworthy, fine-tune with them
-    // (for layouts that re-centre things themselves).
-    moveX = baseX - (W - ew) / 2; moveY = baseY - (H - eh) / 2;
-    setStyle(video, 'left', px(moveX)); setStyle(video, 'top', px(moveY));
-    var origRect = { w: ew, h: eh };
-    for (var pass = 0; pass < 2; pass++) {
-      var r = video.getBoundingClientRect();
-      if (Math.abs(r.width - W) > 2 || Math.abs(r.height - H) > 2 || Math.abs(origRect.w - ew) > 2) break;
-      var dx = c0[0] - (r.left + r.width / 2), dy = c0[1] - (r.top + r.height / 2);
-      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) break;
-      moveX += dx; moveY += dy;
-      setStyle(video, 'left', px(moveX)); setStyle(video, 'top', px(moveY));
-    }
-
-    // Players inside a page: hide what spills outside the player.
-    var big = area.w >= innerWidth * 0.9 || area.h >= innerHeight * 0.9;
-    if (!big) {
+    glideTo(W, H);
+    if (!big && !area.el) {
+      // No player box to hide the overflow (rare): clip the video itself.
       var ix = Math.max(0, (W - area.w) / 2), iy = Math.max(0, (H - area.h) / 2);
       setStyle(video, 'clip-path', 'inset(' + px(iy) + ' ' + px(ix) + ')');
     }
@@ -219,6 +268,34 @@
     lastKey = key;
     var newInfo = Math.round(s * 100) + '%';
     if (newInfo !== info) { info = newInfo; report(); }
+  }
+
+  // Glide to size W x H with the centre exactly where it started. The end position is found by trying it
+  // out first (no transition, nothing painted in between), so it is right for any layout or transform.
+  function flowMargins(W, H) {
+    if (!base.flow) return;
+    // In normal page flow: keep the space the video takes up unchanged.
+    setStyle(video, 'margin-right', 'calc(' + base.mr + ' - ' + px(W - base.ew) + ')');
+    setStyle(video, 'margin-bottom', 'calc(' + base.mb + ' - ' + px(H - base.eh) + ')');
+  }
+  function glideTo(W, H) {
+    var b = base, cs = getComputedStyle(video);
+    // Where the video is right now (part-way through an earlier glide, if one is running).
+    var now = { w: cs.width, h: cs.height, l: cs.left, t: cs.top, mr: cs.marginRight, mb: cs.marginBottom };
+    setStyle(video, 'transition', 'none');
+    setStyle(video, 'width', px(W)); setStyle(video, 'height', px(H)); flowMargins(W, H);
+    var gx = b.pinX - (W - b.ew) / 2, gy = b.pinY - (H - b.eh) / 2;
+    setStyle(video, 'left', px(gx)); setStyle(video, 'top', px(gy));
+    var r = video.getBoundingClientRect();
+    gx += b.c0[0] - (r.left + r.width / 2); gy += b.c0[1] - (r.top + r.height / 2);
+    // Back to where it is now, then glide to the end.
+    setStyle(video, 'width', now.w); setStyle(video, 'height', now.h);
+    setStyle(video, 'left', now.l); setStyle(video, 'top', now.t);
+    if (b.flow) { setStyle(video, 'margin-right', now.mr); setStyle(video, 'margin-bottom', now.mb); }
+    void video.offsetWidth;
+    setStyle(video, 'transition', TRANSITION);
+    setStyle(video, 'width', px(W)); setStyle(video, 'height', px(H)); flowMargins(W, H);
+    setStyle(video, 'left', px(gx)); setStyle(video, 'top', px(gy));
   }
 
   var queued = false;
@@ -237,6 +314,24 @@
     return Math.max(g.area.w / cw, g.area.h / ch, 1);
   }
 
+  // Auto fill (the player button): cover the player box as it is right now, which is the window, or the screen
+  // in full screen. If the video already matches it but the picture can't be read (Netflix and other protected
+  // video), the black bars must be part of the film itself, so crop to the usual 2.39:1 widescreen shape.
+  function fillZoom(g, src) {
+    if (!g) return 1;
+    var cr = g.vr;
+    if (measured && measured.ratio && measured.src === src) cr = measured.ratio;
+    var z = zoomFor(cr, g);
+    if (z < 1.01 && !readable(src)) z = zoomFor(2.39, g);
+    return z;
+  }
+  function zoomNow(g) {
+    if (!state.fill) return 1;
+    if (state.mode === 'zoom') return Math.max(1, state.zoom);
+    if (!g) return 1;
+    return state.mode === 'fill' ? fillZoom(g, video ? (video.currentSrc || video.src || '') : '') : zoomFor(state.shape, g);
+  }
+
   // Current layout without our changes (measured fresh while off, remembered while on).
   function currentGeom(v) {
     if (original && original.el === v) return geom;
@@ -252,6 +347,7 @@
 
   // ---------- toolbar badge ----------
   function report() {
+    updateButton();
     try { api.runtime.sendMessage({ badge: state.fill ? 'ON' : '' }); } catch (e) { /* no background yet */ }
   }
 
@@ -267,17 +363,19 @@
 
   // ---------- Netflix: talk to the part of the extension that runs inside the page ----------
   var IS_NETFLIX = /(^|\.)netflix\.com$/.test(location.hostname);
+  var IS_YOUTUBE = /(^|\.)youtube\.com$/.test(location.hostname);
+  var SITE = IS_NETFLIX ? 'netflix' : IS_YOUTUBE ? 'youtube' : 'other';
   function askPage() {
     return new Promise(function (resolve) {
-      if (!IS_NETFLIX || window !== window.top) { resolve(null); return; }
+      if (SITE === 'other' || window !== window.top) { resolve(null); return; }
       var id = Math.random().toString(36).slice(2);
       function onMsg(e) {
-        if (e.source !== window || typeof e.data !== 'string' || e.data.indexOf('nbm-reply:' + id + ':') !== 0) return;
+        if (e.source !== window || typeof e.data !== 'string' || e.data.indexOf('isa-reply:' + id + ':') !== 0) return;
         removeEventListener('message', onMsg);
-        try { resolve(JSON.parse(e.data.slice(('nbm-reply:' + id + ':').length))); } catch (err) { resolve(null); }
+        try { resolve(JSON.parse(e.data.slice(('isa-reply:' + id + ':').length))); } catch (err) { resolve(null); }
       }
       addEventListener('message', onMsg);
-      postMessage('nbm-ask:' + id, location.origin);
+      postMessage('isa-ask:' + id, location.origin);
       setTimeout(function () { removeEventListener('message', onMsg); resolve(null); }, 400);
     });
   }
@@ -303,16 +401,16 @@
       setState(c);
     }
     if (msg.cmd === 'quality') {
-      try { localStorage.setItem('netflixMaxQuality', msg.on ? 'on' : 'off'); } catch (e) { /* ignore */ }
+      try { localStorage.setItem('isaFillQuality', msg.on ? 'on' : 'off'); } catch (e) { /* ignore */ }
       setTimeout(function () { location.reload(); }, 50);
     }
     askPage().then(function (page) {
       var quality = true;
-      try { quality = localStorage.getItem('netflixMaxQuality') !== 'off'; } catch (e) { /* default on */ }
+      try { quality = localStorage.getItem('isaFillQuality') !== 'off'; } catch (e) { /* default on */ }
       var g = currentGeom(v), ratioZoom = {};
       if (g) RATIOS.forEach(function (r) { ratioZoom[r.toFixed(4)] = zoomFor(r, g); });
-      var now = state.fill ? (state.mode === 'zoom' ? Math.max(1, state.zoom) : (g ? zoomFor(state.shape, g) : 1)) : 1;
-      respond({ state: state, zoom: info, zoomNow: now, ratioZoom: ratioZoom, netflix: IS_NETFLIX, quality: quality, basic: basicMetrics(v), page: page });
+      var now = zoomNow(g);
+      respond({ state: state, zoom: info, zoomNow: now, ratioZoom: ratioZoom, site: SITE, host: location.hostname, netflix: SITE !== 'other', quality: quality, basic: basicMetrics(v), page: page });
     });
     return true; // answer comes asynchronously
   });
@@ -329,16 +427,14 @@
     var parent = document.fullscreenElement || document.webkitFullscreenElement || document.documentElement;
     if (parent.tagName === 'VIDEO') parent = document.documentElement;
     if (toast.parentNode !== parent) parent.appendChild(toast);
-    toast.textContent = 'Zoom ' + Math.round(z * 100) + '%';
+    toast.textContent = 'ISA Fill · ' + Math.round(z * 100) + '%';
     toast.style.opacity = '1';
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.style.opacity = '0'; }, 900);
   }
   function currentZoom() {
     if (!state.fill) return 1;
-    if (state.mode === 'zoom') return Math.max(1, state.zoom);
-    var g = video ? currentGeom(video) : null;
-    return g ? zoomFor(state.shape, g) : 1;
+    return zoomNow(video ? currentGeom(video) : null);
   }
   addEventListener('keydown', function (e) {
     if (e.metaKey || e.ctrlKey || e.altKey || !pickVideo()) return;
@@ -348,11 +444,257 @@
       : (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') ? -1 : 0;
     if (!dir) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    if (dir < 0 && !state.fill) return; // nothing to zoom out of while off
+    stepZoom(dir);
+  }, true);
+
+  // One 5% step from the centre. Zooming in switches black-bar removal on; zooming out while off does nothing.
+  function stepZoom(dir) {
+    if (dir < 0 && !state.fill) return;
     var z = Math.min(2, Math.max(1, Math.round(currentZoom() * 100 + dir * 5) / 100));
     setState({ fill: true, mode: 'zoom', zoom: z });
     showZoom(z);
+  }
+
+  // ---------- ISA Fill button inside the video player ----------
+  // Sits in the site's own control bar on YouTube and Netflix, and floats over the video everywhere else.
+  // Click: fill the player (or switch off). Scroll on it: zoom 5% per step from the centre.
+  // Built from DOM nodes, never HTML strings: sites such as YouTube block HTML strings (Trusted Types).
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs) {
+    var n = document.createElementNS(SVGNS, tag);
+    for (var k in attrs) n.setAttribute(k, attrs[k]);
+    return n;
+  }
+  function makeIcon() {
+    var svg = svgEl('svg', { viewBox: '0 0 24 24', width: '24', height: '24', 'aria-hidden': 'true', focusable: 'false' });
+    svg.appendChild(svgEl('rect', { x: '2', y: '4.5', width: '20', height: '15', rx: '2.5', fill: 'none',
+      stroke: 'currentColor', 'stroke-width': '2' }));
+    svg.appendChild(svgEl('rect', { 'class': 'isa-pic', x: '5', y: '7.5', width: '14', height: '9', rx: '1', fill: 'currentColor' }));
+    return svg;
+  }
+  function el(tag, css, text) {
+    var n = document.createElement(tag);
+    if (css) n.style.cssText = css;
+    if (text) n.textContent = text;
+    return n;
+  }
+  var btn = null, tip = null, floating = false, floatTimer = 0, wheelAcc = 0, spacerEl = null;
+
+  function makeButton() {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'isa-fill-btn';
+    b.setAttribute('aria-label', 'ISA Fill');
+    b.appendChild(makeIcon());
+    b.addEventListener('click', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      setState(state.fill ? { fill: false } : { fill: true, mode: 'fill' });
+      if (state.fill) showZoom(currentZoom());
+      showTip();
+    }, true);
+    ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick'].forEach(function (t) {
+      b.addEventListener(t, function (e) { e.stopPropagation(); }, true);
+    });
+    b.addEventListener('wheel', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      // Trackpads send many small deltas (grouped until they add up); a fast mouse flick sends one large
+      // delta, worth up to 4 steps of 5%.
+      var d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      wheelAcc += d;
+      if (Math.abs(wheelAcc) < 30) return;
+      var steps = Math.max(1, Math.min(4, Math.floor(Math.abs(wheelAcc) / 100)));
+      for (var i = 0; i < steps; i++) stepZoom(wheelAcc < 0 ? 1 : -1);
+      wheelAcc = 0;
+      showTip();
+    }, { passive: false });
+    b.addEventListener('mouseenter', showTip);
+    b.addEventListener('mouseleave', hideTip);
+    return b;
+  }
+
+  function showTip() {
+    if (!btn || !btn.isConnected) return;
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;transform:translate(-50%,-100%);' +
+        'font:600 13px -apple-system,BlinkMacSystemFont,sans-serif;color:#fff;background:rgba(18,18,22,.94);' +
+        'border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:8px 10px;text-align:center;white-space:nowrap;' +
+        'box-shadow:0 6px 20px rgba(0,0,0,.4)';
+    }
+    var parent = document.fullscreenElement || document.webkitFullscreenElement || document.documentElement;
+    if (parent.tagName === 'VIDEO') parent = document.documentElement;
+    if (tip.parentNode !== parent) parent.appendChild(tip);
+    var on = state.fill;
+    while (tip.firstChild) tip.removeChild(tip.firstChild);
+    var title = el('div', '', 'ISA Fill');
+    if (on) title.appendChild(el('span', 'color:#c4b5fd;margin-left:6px', Math.round(currentZoom() * 100) + '%'));
+    var chips = el('div', 'display:flex;gap:6px;margin-top:6px;font-weight:500;font-size:11.5px;color:#d4d4d8');
+    var chip = 'border:1px solid #3f3f46;border-radius:6px;padding:2px 7px';
+    chips.appendChild(el('span', chip, on ? 'Click off' : 'Click fill'));
+    chips.appendChild(el('span', chip, 'Scroll zoom'));
+    tip.appendChild(title); tip.appendChild(chips);
+    var r = btn.getBoundingClientRect();
+    tip.style.left = (r.left + r.width / 2) + 'px';
+    tip.style.top = (r.top - 8) + 'px';
+    tip.style.display = '';
+  }
+  function hideTip() { if (tip) tip.style.display = 'none'; }
+
+  function updateButton() {
+    if (!btn) return;
+    btn.classList.toggle('isa-on', !!state.fill);
+    btn.setAttribute('aria-pressed', state.fill ? 'true' : 'false');
+    if (tip && tip.style.display !== 'none' && btn.matches(':hover')) showTip();
+  }
+
+  function addStyles() {
+    if (document.getElementById('isa-fill-style')) return;
+    var st = document.createElement('style');
+    st.id = 'isa-fill-style';
+    st.textContent =
+      '.isa-fill-btn{color:#fff;cursor:pointer;background:none;border:0;margin:0;opacity:.95}' +
+      '.isa-fill-btn:hover{opacity:1}.isa-fill-btn svg{pointer-events:none;overflow:visible}' +
+      '.isa-fill-btn .isa-pic{transform-box:fill-box;transform-origin:center;transform:scale(.55,.5);' +
+      'transition:transform .42s cubic-bezier(.22,.61,.36,1)}' +
+      '.isa-fill-btn.isa-on .isa-pic{transform:scale(1)}' +
+      '.isa-fill-btn.isa-on{color:#c4b5fd}' +
+      '.isa-fill-float{position:fixed;z-index:2147483646;width:40px;height:40px;border-radius:10px;padding:8px;' +
+      'display:flex;align-items:center;justify-content:center;' +
+      'background:rgba(18,18,22,.72);border:1px solid rgba(255,255,255,.15);transition:opacity .2s;backdrop-filter:blur(6px)}' +
+      '.isa-fill-float svg{width:22px;height:22px}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  // Where the button belongs on this page right now.
+  // Where the button belongs on this page right now: just before the site's own full screen button,
+  // copying that button's box (and on Netflix the spacer between buttons) so the row stays evenly spaced.
+  function slot() {
+    var yt = document.querySelector('.ytp-right-controls-right') || document.querySelector('.ytp-right-controls');
+    if (yt) {
+      var fsb = yt.querySelector('.ytp-fullscreen-button');
+      return { parent: fsb && fsb.parentNode ? fsb.parentNode : yt, before: fsb || null, ref: fsb, cls: 'ytp-button' };
+    }
+    var nf = document.querySelector('[data-uia="control-fullscreen-enter"],[data-uia="control-fullscreen-exit"]');
+    if (nf) {
+      var wrap = nf;   // Netflix wraps each button in its own box; climb to the box that sits in the row
+      while (wrap.parentElement && wrap.parentElement.children.length === 1) wrap = wrap.parentElement;
+      var prev = wrap.previousElementSibling;
+      while (prev && prev.classList && prev.classList.contains('isa-fill-part')) prev = prev.previousElementSibling;
+      var spacer = prev && !prev.querySelector('button') && prev.getBoundingClientRect().width > 0 ? prev : null;
+      return { parent: wrap.parentElement, before: wrap, ref: nf, cls: nf.className, wrap: wrap !== nf ? wrap : null, spacer: spacer };
+    }
+    return null;
+  }
+
+  function placeButton() {
+    var v = pickVideo();
+    if (!v || v.offsetWidth < 300) { if (btn && floating) btn.style.display = 'none'; return; }
+    addStyles();
+    if (!btn) btn = makeButton();
+    var s = slot();
+    // Netflix and YouTube take their control bar away while the controls are hidden. The button goes with
+    // it and comes back with it: it never floats there, which would flash a second button on screen.
+    if (!(s && s.parent) && SITE !== 'other') return;
+    if (s && s.parent) {
+      floating = false;
+      btn.style.cssText = '';
+      btn.className = s.cls + ' isa-fill-btn' + (state.fill ? ' isa-on' : '');
+      if (s.ref) {
+        // Same box as the full screen button, icon centred the same way.
+        var rr = s.ref.getBoundingClientRect(), rs = getComputedStyle(s.ref), icon = s.ref.querySelector('svg');
+        if (rr.width) { btn.style.width = rr.width + 'px'; btn.style.height = rr.height + 'px'; }
+        btn.style.padding = rs.padding;
+        btn.style.display = rs.display === 'none' ? 'inline-block' : rs.display;
+        btn.style.alignItems = rs.alignItems; btn.style.justifyContent = rs.justifyContent;
+        btn.style.verticalAlign = rs.verticalAlign;
+        var mine = btn.querySelector('svg');
+        if (icon && mine) {
+          // The icon's own size before any scaling the site applies to all its icons, which then scales ours too.
+          var is = getComputedStyle(icon);
+          if (parseFloat(is.width)) { mine.style.width = is.width; mine.style.height = is.height; }
+          mine.style.display = is.display; mine.style.margin = is.margin; mine.style.verticalAlign = is.verticalAlign;
+        }
+      }
+      var node = btn;
+      if (s.wrap) {
+        var holder = btn.parentElement && btn.parentElement.classList.contains('isa-fill-wrap') ? btn.parentElement : document.createElement('div');
+        holder.className = s.wrap.className + ' isa-fill-wrap isa-fill-part';
+        holder.style.cssText = s.wrap.style.cssText;
+        if (btn.parentElement !== holder) holder.appendChild(btn);
+        node = holder;
+      }
+      var gap = null;
+      if (s.spacer) {
+        gap = spacerEl && spacerEl.isConnected ? spacerEl : (spacerEl = s.spacer.cloneNode(true));
+        gap.classList.add('isa-fill-part');
+      }
+      // Order in the row: ... [their spacer] [ISA Fill] [copied spacer] [full screen]
+      var after = gap || s.before;
+      if (gap && (gap.parentNode !== s.parent || gap.nextSibling !== s.before)) s.parent.insertBefore(gap, s.before);
+      if (node.parentNode !== s.parent || node.nextSibling !== after) s.parent.insertBefore(node, after);
+      return;
+    }
+    // Any other player: a small button floating over the video's top-right corner while the mouse moves.
+    if (!floating) {
+      floating = true;
+      if (spacerEl && spacerEl.parentNode) spacerEl.parentNode.removeChild(spacerEl);
+      if (btn.parentElement && btn.parentElement.classList.contains('isa-fill-wrap')) {
+        var h = btn.parentElement; if (h.parentNode) h.parentNode.removeChild(h);
+      }
+      btn.style.cssText = '';
+      var sv = btn.querySelector('svg'); if (sv) sv.style.cssText = '';
+      btn.className = 'isa-fill-btn isa-fill-float' + (state.fill ? ' isa-on' : '');
+      btn.style.opacity = '0';
+    }
+    var parent = document.fullscreenElement || document.webkitFullscreenElement || document.documentElement;
+    if (parent.tagName === 'VIDEO') parent = document.documentElement;
+    if (btn.parentNode !== parent) parent.appendChild(btn);
+    var r = (original && original.el === v && geom) ? null : v.getBoundingClientRect();
+    var box = r || playerBox(v);
+    btn.style.left = Math.round(Math.min(box.right, innerWidth) - 52) + 'px';
+    btn.style.top = Math.round(Math.max(box.top, 0) + 12) + 'px';
+    btn.style.display = '';
+  }
+
+  // The visible player box (the video's on-screen area before our zoom).
+  function playerBox(v) {
+    var el = v.parentElement || v, r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  }
+
+  addEventListener('mousemove', function (e) {
+    if (!btn || !floating) return;
+    var v = pickVideo(); if (!v) return;
+    var r = v.getBoundingClientRect();
+    var over = e.clientX >= Math.max(r.left, 0) && e.clientX <= Math.min(r.right, innerWidth) &&
+      e.clientY >= Math.max(r.top, 0) && e.clientY <= Math.min(r.bottom, innerHeight);
+    if (!over && e.target !== btn) return;
+    btn.style.opacity = '1';
+    clearTimeout(floatTimer);
+    floatTimer = setTimeout(function hide() {
+      if (btn.matches(':hover')) { floatTimer = setTimeout(hide, 1000); return; }
+      btn.style.opacity = '0'; hideTip();
+    }, 2500);
   }, true);
+
+  setInterval(placeButton, 1000);   // sites rebuild their controls, so keep checking
+  // ...and the moment the site adds its control bar back, put the button in before anything is painted.
+  if (SITE !== 'other' && window.MutationObserver) {
+    var placing = false;
+    new MutationObserver(function () {
+      if (placing) return;
+      if (btn && btn.isConnected) return;            // already in place: nothing to do
+      placing = true;
+      try { placeButton(); } finally { placing = false; }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (t) {
+    document.addEventListener(t, function () {
+      // A custom zoom was for the old size: going in or out of full screen fits the new one.
+      if (state.fill && state.mode === 'zoom') { state.mode = 'fill'; lastKey = ''; }
+      setTimeout(placeButton, 150);
+    });
+  });
 
   // Option+Shift+B turns black-bar removal on or off.
   addEventListener('keydown', function (e) {

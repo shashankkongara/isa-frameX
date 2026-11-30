@@ -7,7 +7,7 @@
 <body>
   <header>
     <img class="appicon" src="icons/icon48.png" alt="">
-    <div class="brand">Netflix <b>Max</b></div>
+    <div class="brand">ISA <b>Fill</b></div>
     <div id="live" class="live"><i></i><span>No video</span></div>
   </header>
 
@@ -22,7 +22,7 @@
         <div class="res" id="res">–</div>
         <div class="hero-sub">
           <div><span class="big" id="kbps">–</span><span class="unit" id="kbpsUnit"></span><label>Bitrate</label></div>
-          <div><span class="big" id="vmaf">–</span><label>VMAF</label></div>
+          <div><span class="big" id="vmaf">–</span><label id="vmafLabel">VMAF</label></div>
           <div><span class="big" id="fps">–</span><label>FPS</label></div>
         </div>
       </section>
@@ -31,7 +31,7 @@
         <div><label>Buffer</label><b id="buffer">–</b></div>
         <div><label>Dropped</label><b id="dropped">–</b></div>
         <div class="span2"><label>Audio</label><b id="audio">–</b></div>
-        <div><label>Streams</label><b id="streams">–</b></div>
+        <div><label id="extraLabel">Site</label><b id="streams">–</b></div>
       </section>
     </div>
 
@@ -46,7 +46,7 @@
         <div class="divider" id="qdiv"></div>
         <div class="control">
           <div class="ico bars"></div>
-          <div class="text"><div class="title">Remove black bars</div><div class="sub" id="zoom">Off</div></div>
+          <div class="text"><div class="title">Fill the screen</div><div class="sub" id="zoom">Off</div></div>
           <label class="switch"><input type="checkbox" id="fill"><span></span></label>
         </div>
         <div class="ratio-label">Aspect ratio</div>
@@ -69,7 +69,7 @@
     </div>
   </main>
 
-  <footer><kbd>⌥</kbd><kbd>⇧</kbd><kbd>B</kbd> black bars on/off · <kbd>+</kbd><kbd>−</kbd> zoom</footer>
+  <footer><kbd>⌥</kbd><kbd>⇧</kbd><kbd>B</kbd> fill on/off · <kbd>+</kbd><kbd>−</kbd> zoom</footer>
   <script src="popup.js"></script>
 </body>
 </html>

@@ -1,0 +1,31 @@
+<!doctype html><html><head><style>
+html,body{margin:0;background:#000;height:100%;overflow:hidden}
+#player{position:fixed;inset:0;background:#000}
+.layout-inset video{position:absolute;inset:0;margin:auto;width:80%;height:80%}
+.layout-translate video{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:70%;height:70%}
+.layout-flex{display:flex;align-items:center;justify-content:center}
+.layout-flex video{width:60%;height:auto}
+.layout-yt video{position:absolute;left:165px;top:0;width:1070px;height:602px}
+.layout-yt{height:602px!important;bottom:auto!important}
+.layout-pos video{position:absolute;left:150px;top:40px;width:900px;height:506px}
+#bar{position:absolute;left:0;right:0;bottom:20px;display:flex;justify-content:flex-end;align-items:center}
+#bar .wrap{width:48px;height:48px}
+#bar .spacer{min-width:48px;width:48px}
+#bar button{width:48px;height:48px;background:none;border:0;color:#fff}
+#bar svg{width:100%;height:100%}
+</style></head><body><div id="player"><video muted loop playsinline src="/clip.mp4"></video></div>
+<script>
+const layout=new URLSearchParams(location.search).get('layout')||'inset';
+document.getElementById('player').className='layout-'+layout;
+const v=document.querySelector('video'); v.play();
+// Netflix-style controls: appear after 1s, disappear at 3s, come back at 4s.
+function bar(){const b=document.createElement('div');b.id='bar';
+ const mk=(uia)=>{const w=document.createElement('div');w.className='wrap';const btn=document.createElement('button');btn.setAttribute('data-uia',uia);btn.innerHTML='<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" fill="none" stroke="#fff"/></svg>';w.appendChild(btn);return w;};
+ const sp=()=>{const s=document.createElement('div');s.className='spacer';return s;};
+ b.append(mk('control-audio-subtitle'),sp(),mk('control-speed'),sp(),mk('control-fullscreen-enter'),sp());
+ document.getElementById('player').appendChild(b);}
+window.__events=[];
+setTimeout(()=>{bar();window.__events.push(['bar-added',performance.now()]);},1000);
+setTimeout(()=>{document.getElementById('bar').remove();},3000);
+setTimeout(()=>{bar();window.__events.push(['bar-added',performance.now()]);},4000);
+</script></body></html>

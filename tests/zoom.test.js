@@ -8,7 +8,7 @@ const v={offsetWidth:W,offsetHeight:H,videoWidth:1920,videoHeight:1080,paused:fa
 let handler;
 const ctx={location:{hostname:'www.netflix.com',origin:'o',reload(){}},innerWidth:W,innerHeight:H,localStorage:{getItem:()=>null,setItem(){}},
  document:{querySelectorAll:()=>[v],body:{},documentElement:{},addEventListener(){},createElement:()=>({getContext:()=>({drawImage(){},getImageData:(a,b,w,h)=>({data:new Uint8Array(w*h*4)})})})},
- getComputedStyle:()=>({objectFit:'contain',position:'absolute',left:'0px',top:'0px'}),addEventListener(){},removeEventListener(){},postMessage(){},setInterval(){},setTimeout:f=>f(),requestAnimationFrame:f=>f(),
+ getComputedStyle:()=>({objectFit:'contain',position:'absolute',left:'0px',top:'0px'}),addEventListener(){},removeEventListener(){},postMessage(){},setInterval(){},setTimeout:f=>f(),clearTimeout(){},requestAnimationFrame:f=>f(),
  browser:{storage:{local:{get:async()=>({netflixmax:0}),set(){}}},runtime:{sendMessage(){},onMessage:{addListener:f=>handler=f}}}};
 ctx.globalThis=ctx;vm.createContext(ctx);ctx.window=vm.runInContext('this',ctx);ctx.window.top=ctx.window;
 vm.runInContext(fs.readFileSync(__dirname+'/../extension/fill.js','utf8'),ctx);

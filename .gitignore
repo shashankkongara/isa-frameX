@@ -1,3 +1,4 @@
 .DS_Store
 xcode/
 *.zip
+tests/browser/clip.mp4

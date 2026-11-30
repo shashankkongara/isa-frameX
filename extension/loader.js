@@ -1,11 +1,11 @@
-// Backup route: if Safari didn't run quality.js inside Netflix's page, add it as a normal page script.
+// Backup route: if Safari didn't run page.js inside the site's page, add it as a normal page script.
 (function () {
   'use strict';
   var api = globalThis.browser || globalThis.chrome;
   function inject() {
-    if (document.documentElement.hasAttribute('data-nbm')) return;
+    if (document.documentElement.hasAttribute('data-isa-fill')) return;
     var s = document.createElement('script');
-    s.src = api.runtime.getURL('quality.js');
+    s.src = api.runtime.getURL('page.js');
     s.onload = function () { s.remove(); };
     (document.head || document.documentElement).appendChild(s);
   }

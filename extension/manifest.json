@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Netflix Max",
-  "version": "2.0",
-  "description": "Lock Netflix to the highest quality it offers, remove black bars, and see live playback details.",
+  "name": "ISA Fill",
+  "version": "1.2",
+  "description": "Fill the screen on any video player, lock the highest quality on Netflix and YouTube, and see live playback details.",
   "icons": {
     "48": "icons/icon48.png",
     "128": "icons/icon128.png",
@@ -12,7 +12,7 @@
     "storage"
   ],
   "action": {
-    "default_title": "Netflix Max",
+    "default_title": "ISA Fill",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -26,17 +26,21 @@
   "content_scripts": [
     {
       "matches": [
-        "*://www.netflix.com/*"
+        "*://www.netflix.com/*",
+        "*://www.youtube.com/*",
+        "*://m.youtube.com/*"
       ],
       "js": [
-        "quality.js"
+        "page.js"
       ],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
       "matches": [
-        "*://www.netflix.com/*"
+        "*://www.netflix.com/*",
+        "*://www.youtube.com/*",
+        "*://m.youtube.com/*"
       ],
       "js": [
         "loader.js"
@@ -57,10 +61,12 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "quality.js"
+        "page.js"
       ],
       "matches": [
-        "*://www.netflix.com/*"
+        "*://www.netflix.com/*",
+        "*://www.youtube.com/*",
+        "*://m.youtube.com/*"
       ]
     }
   ]
