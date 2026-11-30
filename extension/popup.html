@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img class="appicon" src="icons/icon48.png" alt="">
+    <div class="brand">Netflix <b>Max</b></div>
+    <div id="live" class="live"><i></i><span>No video</span></div>
+  </header>
+
+  <main>
+    <!-- left: what is playing -->
+    <div class="col">
+      <section class="hero">
+        <div class="hero-top">
+          <span id="tier" class="tier">–</span>
+          <span id="hdr" class="chip" hidden></span>
+        </div>
+        <div class="res" id="res">–</div>
+        <div class="hero-sub">
+          <div><span class="big" id="kbps">–</span><span class="unit" id="kbpsUnit"></span><label>Bitrate</label></div>
+          <div><span class="big" id="vmaf">–</span><label>VMAF</label></div>
+          <div><span class="big" id="fps">–</span><label>FPS</label></div>
+        </div>
+      </section>
+      <section class="stats">
+        <div><label>Codec</label><b id="codec">–</b></div>
+        <div><label>Buffer</label><b id="buffer">–</b></div>
+        <div><label>Dropped</label><b id="dropped">–</b></div>
+        <div class="span2"><label>Audio</label><b id="audio">–</b></div>
+        <div><label>Streams</label><b id="streams">–</b></div>
+      </section>
+    </div>
+
+    <!-- right: controls -->
+    <div class="col">
+      <section class="controls">
+        <div class="control" id="qualityRow">
+          <div class="ico hq"></div>
+          <div class="text"><div class="title">Highest quality</div><div class="sub" id="qsub">Locks Netflix to its best stream</div></div>
+          <label class="switch"><input type="checkbox" id="quality"><span></span></label>
+        </div>
+        <div class="divider" id="qdiv"></div>
+        <div class="control">
+          <div class="ico bars"></div>
+          <div class="text"><div class="title">Remove black bars</div><div class="sub" id="zoom">Off</div></div>
+          <label class="switch"><input type="checkbox" id="fill"><span></span></label>
+        </div>
+        <div class="ratio-label">Aspect ratio</div>
+        <div class="ratios" id="shapes">
+          <button data-shape="1.7778" title="16:9, most series">16:9</button>
+          <button data-shape="1.6000" title="16:10">16:10</button>
+          <button data-shape="1.3333" title="4:3, older TV">4:3</button>
+          <button data-shape="1.8500" title="1.85:1, some films">1.85</button>
+          <button data-shape="2.0000" title="2:1, many Netflix originals">2:1</button>
+          <button data-shape="2.3704" title="21:9">21:9</button>
+          <button data-shape="2.3900" title="2.39:1, most widescreen films">2.39</button>
+          <button data-shape="2.7600" title="2.76:1, ultra-wide films">2.76</button>
+        </div>
+        <div class="zoom-head"><span class="ratio-label">Zoom from centre</span><b id="zoomVal">100%</b></div>
+        <div class="slider" id="sliderWrap">
+          <input type="range" id="zoomSlider" min="100" max="200" step="1" value="100">
+          <div class="ticks" id="ticks"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer><kbd>⌥</kbd><kbd>⇧</kbd><kbd>B</kbd> black bars on/off · <kbd>+</kbd><kbd>−</kbd> zoom</footer>
+  <script src="popup.js"></script>
+</body>
+</html>
