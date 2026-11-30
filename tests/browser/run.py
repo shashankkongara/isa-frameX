@@ -14,7 +14,7 @@ def handle(route):
     else: route.fulfill(status=200,body=page_html,headers={'Content-Type':'text/html'})
 results={}
 with sync_playwright() as p:
-    b=p.chromium.launch(args=['--autoplay-policy=no-user-gesture-required'])
+    b=p.chromium.launch(executable_path=os.environ.get('CHROME') or None,args=['--autoplay-policy=no-user-gesture-required'])
     for layout in ['inset','translate','flex','yt','pos']:
         pg=b.new_page(viewport={'width':1400,'height':800})
         pg.route('https://www.netflix.com/**',handle)

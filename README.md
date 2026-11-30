@@ -4,8 +4,16 @@
 
 # ISA FrameX
 
-A Safari extension for the Mac that fills the frame on any video player, locks the highest quality on
-Netflix and YouTube, and shows what is actually playing.
+A browser extension that fills the frame on any video player, locks the highest quality on Netflix and
+YouTube, and shows what is actually playing. It works in **Chrome, Safari, Edge, Brave, Arc** and other
+Chromium browsers.
+
+| Browser | Status |
+|---|---|
+| Chrome | ✅ Load unpacked |
+| Safari (Mac) | ✅ Temporary extension, or build with Xcode |
+| Edge, Brave, Arc, Opera | ✅ Load unpacked (Chromium) |
+| Firefox | Not supported yet |
 
 <p align="center">
   <img src="docs/images/before-after.png" alt="Before and after: black bars removed with one click" width="100%">
@@ -45,6 +53,15 @@ Click the ISA FrameX toolbar button for the quality lock, fill controls, aspect 
 Fill is off by default and starts at 16:9 when switched on.
 
 ## Install
+### Chrome, Edge, Brave, Arc
+1. Download this repository (Code > Download ZIP) and unzip it.
+2. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`).
+3. Turn on **Developer mode**, click **Load unpacked**, and choose the `extension` folder.
+4. Pin ISA FrameX to the toolbar and reload the video page.
+
+To update: pull or download again, then click the reload icon on ISA FrameX in the extensions page.
+
+### Safari (Mac)
 **Try it (until Safari quits, 24 hours at most)**
 1. Safari > Settings > Advanced: tick "Show features for web developers".
 2. Settings > Developer > **Add Temporary Extension…**, choose the `extension` folder.
@@ -55,6 +72,9 @@ Fill is off by default and starts at 16:9 when switched on.
 Settings > Developer > "Allow unsigned extensions", which Safari resets when it quits; to avoid that, open the
 generated Xcode project, choose your Apple ID team for both targets and press ⌘R.
 
+### Netflix tip
+Netflix plays in one browser at a time on many plans, so close it in other browsers while you use it here.
+
 ## How it works
 - `extension/fill.js` (every site): finds the main video, adds the ISA FrameX button, and enlarges the video
   around its centre with plain layout (no CSS transforms, which Safari mis-places for protected video). The end
@@ -64,8 +84,12 @@ generated Xcode project, choose your Apple ID team for both targets and press �
 
 ## Tests
 - `bash tests/run.sh`: unit tests (Node, no dependencies).
-- `python3 tests/browser/run.py`: layout test for smooth, centred zoom and button spacing (needs Playwright and
-  a test clip; see the file).
+- `python3 tests/browser/run.py`: smooth, centred zoom and button spacing on five player layouts.
+- `python3 tests/browser/hover.py`: the button keeps its size when the site's own buttons are hovered, and
+  takes on the site's hover look itself.
+
+The browser tests need Playwright and a test clip (see the files). Details for developers:
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Note
 Not affiliated with Netflix, YouTube or Google. Changing how a site's player behaves may be against that site's

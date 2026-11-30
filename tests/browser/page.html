@@ -13,10 +13,19 @@ html,body{margin:0;background:#000;height:100%;overflow:hidden}
 #bar .spacer{min-width:48px;width:48px}
 #bar button{width:48px;height:48px;background:none;border:0;color:#fff}
 #bar svg{width:100%;height:100%}
+/* hover look, two ways a site can do it */
+.hover-css #bar button{transition:transform .15s}
+.hover-css #bar button:hover{transform:scale(1.3)}
+.hover-js #bar button.grow{width:60px;height:60px;transform:scale(1.2)}
 </style></head><body><div id="player"><video muted loop playsinline src="/clip.mp4"></video></div>
 <script>
 const layout=new URLSearchParams(location.search).get('layout')||'inset';
 document.getElementById('player').className='layout-'+layout;
+const hover=new URLSearchParams(location.search).get('hover');
+if(hover) document.body.classList.add('hover-'+hover);
+// JS hover: the site adds a class on mouseenter and removes it on mouseleave (only to its own buttons)
+document.addEventListener('mouseover',e=>{const b=e.target.closest&&e.target.closest('#bar button[data-uia]');if(b&&hover==='js')b.classList.add('grow');});
+document.addEventListener('mouseout',e=>{const b=e.target.closest&&e.target.closest('#bar button[data-uia]');if(b&&hover==='js')b.classList.remove('grow');});
 const v=document.querySelector('video'); v.play();
 // Netflix-style controls: appear after 1s, disappear at 3s, come back at 4s.
 function bar(){const b=document.createElement('div');b.id='bar';
@@ -26,6 +35,6 @@ function bar(){const b=document.createElement('div');b.id='bar';
  document.getElementById('player').appendChild(b);}
 window.__events=[];
 setTimeout(()=>{bar();window.__events.push(['bar-added',performance.now()]);},1000);
-setTimeout(()=>{document.getElementById('bar').remove();},3000);
-setTimeout(()=>{bar();window.__events.push(['bar-added',performance.now()]);},4000);
+if(!hover){setTimeout(()=>{document.getElementById('bar').remove();},3000);
+setTimeout(()=>{bar();window.__events.push(['bar-added',performance.now()]);},4000);}
 </script></body></html>

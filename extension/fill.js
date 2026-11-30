@@ -479,6 +479,32 @@
     return n;
   }
   var btn = null, tip = null, floating = false, floatTimer = 0, wheelAcc = 0, spacerEl = null;
+  // The site's own hover look: classes it adds to its buttons (and their boxes) while hovered, learned by
+  // watching the full screen button, and given to ours while it is hovered. Hover styles the site writes as
+  // plain :hover rules reach ours anyway, because ours carries the same classes.
+  var rest = null, hoverAdd = [], wrapHoverAdd = [], btnHovered = false;
+  function classDiff(now, before) {
+    var b = String(before || '').split(/\s+/);
+    return String(now || '').split(/\s+/).filter(function (c) { return c && b.indexOf(c) === -1 && c.indexOf('isa-') !== 0; });
+  }
+  function learnHover(ref, wrap) {
+    if (ref.__isaHoverWatch) return;
+    ref.__isaHoverWatch = true;
+    ref.addEventListener('mouseenter', function () {
+      setTimeout(function () {
+        if (!rest || rest.ref !== ref || !ref.matches(':hover')) return;
+        hoverAdd = classDiff(ref.className, rest.cls);
+        wrapHoverAdd = wrap ? classDiff(wrap.className, rest.wrapCls) : [];
+      }, 80);
+    });
+  }
+  function setOwnHover(on) {
+    btnHovered = on;
+    if (!btn) return;
+    hoverAdd.forEach(function (c) { btn.classList.toggle(c, on); });
+    var h = btn.parentElement && btn.parentElement.classList.contains('isa-framex-wrap') ? btn.parentElement : null;
+    if (h) wrapHoverAdd.forEach(function (c) { h.classList.toggle(c, on); });
+  }
 
   function makeButton() {
     var b = document.createElement('button');
@@ -507,8 +533,8 @@
       wheelAcc = 0;
       showTip();
     }, { passive: false });
-    b.addEventListener('mouseenter', showTip);
-    b.addEventListener('mouseleave', hideTip);
+    b.addEventListener('mouseenter', function () { setOwnHover(true); showTip(); });
+    b.addEventListener('mouseleave', function () { setOwnHover(false); hideTip(); });
     return b;
   }
 
@@ -597,28 +623,40 @@
     if (!(s && s.parent) && SITE !== 'other') return;
     if (s && s.parent) {
       floating = false;
-      btn.style.cssText = '';
-      btn.className = s.cls + ' isa-framex-btn' + (state.fill ? ' isa-on' : '');
-      if (s.ref) {
-        // Same box as the full screen button, icon centred the same way.
-        var rr = s.ref.getBoundingClientRect(), rs = getComputedStyle(s.ref), icon = s.ref.querySelector('svg');
-        if (rr.width) { btn.style.width = rr.width + 'px'; btn.style.height = rr.height + 'px'; }
-        btn.style.padding = rs.padding;
-        btn.style.display = rs.display === 'none' ? 'inline-block' : rs.display;
-        btn.style.alignItems = rs.alignItems; btn.style.justifyContent = rs.justifyContent;
-        btn.style.verticalAlign = rs.verticalAlign;
-        var mine = btn.querySelector('svg');
-        if (icon && mine) {
-          // The icon's own size before any scaling the site applies to all its icons, which then scales ours too.
-          var is = getComputedStyle(icon);
-          if (parseFloat(is.width)) { mine.style.width = is.width; mine.style.height = is.height; }
-          mine.style.display = is.display; mine.style.margin = is.margin; mine.style.verticalAlign = is.verticalAlign;
+      // Copy the full screen button only while it is at rest: Netflix enlarges a button while it is hovered
+      // or pressed, and copying that moment would leave ours enlarged.
+      var resting = !s.ref || !(s.ref.matches(':hover') || s.ref.matches(':active') ||
+        (s.wrap && s.wrap.matches(':hover')));
+      if (s.ref) learnHover(s.ref, s.wrap);
+      if (resting || !btn.isConnected) {
+        if (s.ref) rest = { ref: s.ref, cls: s.ref.className, wrapCls: s.wrap ? s.wrap.className : '' };
+        btn.style.cssText = '';
+        btn.className = (rest && rest.ref === s.ref ? rest.cls : s.cls) + ' isa-framex-btn' + (state.fill ? ' isa-on' : '');
+        if (btnHovered) hoverAdd.forEach(function (c) { btn.classList.add(c); });
+        if (s.ref) {
+          // Same box as the full screen button (its layout size, which hover scaling doesn't change).
+          var rs = getComputedStyle(s.ref), icon = s.ref.querySelector('svg');
+          if (s.ref.offsetWidth) { btn.style.width = s.ref.offsetWidth + 'px'; btn.style.height = s.ref.offsetHeight + 'px'; }
+          btn.style.padding = rs.padding;
+          btn.style.display = rs.display === 'none' ? 'inline-block' : rs.display;
+          btn.style.alignItems = rs.alignItems; btn.style.justifyContent = rs.justifyContent;
+          btn.style.verticalAlign = rs.verticalAlign;
+          var mine = btn.querySelector('svg');
+          if (icon && mine) {
+            // The icon's own size before any scaling the site applies to all its icons, which then scales ours too.
+            var is = getComputedStyle(icon);
+            if (parseFloat(is.width)) { mine.style.width = is.width; mine.style.height = is.height; }
+            mine.style.display = is.display; mine.style.margin = is.margin; mine.style.verticalAlign = is.verticalAlign;
+          }
         }
       }
       var node = btn;
       if (s.wrap) {
         var holder = btn.parentElement && btn.parentElement.classList.contains('isa-framex-wrap') ? btn.parentElement : document.createElement('div');
-        holder.className = s.wrap.className + ' isa-framex-wrap isa-framex-part';
+        if (resting || !holder.className) {
+          holder.className = (rest && rest.wrapCls ? rest.wrapCls : s.wrap.className) + ' isa-framex-wrap isa-framex-part';
+          if (btnHovered) wrapHoverAdd.forEach(function (c) { holder.classList.add(c); });
+        }
         holder.style.cssText = s.wrap.style.cssText;
         if (btn.parentElement !== holder) holder.appendChild(btn);
         node = holder;

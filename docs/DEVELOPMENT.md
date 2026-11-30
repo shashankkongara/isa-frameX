@@ -1,0 +1,109 @@
+# ISA FrameX: developer guide
+
+Everything needed to work on ISA FrameX: how it is built, why it is built that way, how to test it, and the
+traps already found.
+
+## History
+Netflix Max (Netflix only: quality lock + black-bar removal, from the earlier NoBars extension)
+→ ISA Fill (any site, in-player button, YouTube support) → **ISA FrameX** (rename, Chevron X logo).
+Repository: `shashankkongara/isa-frameX` (was `netflix-max-mac`; GitHub redirects the old name).
+
+## Files
+| File | Runs in | Job |
+|---|---|---|
+| `extension/manifest.json` | – | MV3. `page.js` in the page's own world on Netflix and YouTube, `loader.js` as a fallback, `fill.js` on every site and frame |
+| `extension/fill.js` | every site (isolated world) | finds the main video, the fill/zoom engine, the in-player button, `+`/`−` and `⌥⇧B` keys, the bridge to the popup |
+| `extension/page.js` | Netflix and YouTube pages (main world) | quality lock and the site's playback details |
+| `extension/loader.js` | Netflix and YouTube | adds `page.js` as a page script if the browser did not run it in the main world |
+| `extension/background.js` | service worker | the toolbar badge (ON) |
+| `extension/popup.*` | toolbar popup | wide two-column layout: Now playing (left), controls (right) |
+| `extension/icons/` | – | Chevron X logo at 16, 32, 48, 128 and 512 px |
+| `build.command` | Mac | wraps `extension/` into a Safari app with Xcode (`ISAFrameX`, `com.shashankkongara.ISAFrameX`) |
+| `tests/` | Node | unit tests: `bash tests/run.sh` |
+| `tests/browser/` | Playwright + Chrome | layout, smooth-zoom and hover tests |
+| `docs/images/` | – | README images and the 1024 px logo |
+
+## Fill engine (`fill.js`)
+- **Which video**: the largest `<video>` at least 200 × 100 px.
+- **Player box**: walks up to 10 parents and keeps the largest one that is centred on the video and no bigger
+  than the window. That box is what gets filled, and it is set to `overflow: hidden` while zoomed so the
+  overflow stays inside the player (restored afterwards). Without such a box, `clip-path` on the video is used.
+- **No CSS transforms on the video**: Safari draws protected video (Netflix, FairPlay) on a separate layer that
+  mis-places transforms. The video element itself is made larger with `width`/`height` and moved with
+  `left`/`top` (made `position: relative` if it was static; margins compensated so page layout doesn't move).
+- **Exact centring on any layout**: sites centre video with offsets (YouTube), `inset: 0; margin: auto`
+  (Netflix), flexbox or `translate(-50%, -50%)`. Pinning the size breaks some of these, so:
+  1. pin the current size and position with no transition, measure the centre, correct `left`/`top`;
+  2. for each target size, try it out with no transition, measure where the centre lands, correct, put the
+     current values back, then start the transition to the corrected end. Nothing is painted in between.
+- **Smooth**: `width, height, left, top, margin-right, margin-bottom` transition over `.42s
+  cubic-bezier(.22,.61,.36,1)`. Turning off glides back to the pinned spot, then every inline style is restored
+  exactly as the site had it. Zoom steps glide from the current size (the measured base is reused while the
+  layout key — video size, window size, parent size, full screen — is unchanged).
+- **Modes** (`state.mode`):
+  - `fill` (player button): cover the player box. If the frame already matches and the picture can't be read
+    (protected video), the bars must be in the film, so crop to 2.39:1.
+  - `ratio` (popup toggle and ratio buttons): crop to the chosen aspect ratio; toggling on always starts at 16:9.
+  - `zoom` (slider, scroll, `+`/`−`): fixed 100–200%. A full screen change switches back to `fill`.
+- **Bars in the picture**: where frames are readable, 12 sampled frames find dark rows top and bottom and the
+  real picture shape is used. Protected video is unreadable or black, so it falls back to the chosen shape.
+- **Defaults**: every page load starts off, mode `ratio`, 16:9, zoom 100%. Nothing from earlier is restored.
+
+## In-player button
+- **YouTube**: inside `.ytp-right-controls-right` (or `.ytp-right-controls`), before `.ytp-fullscreen-button`,
+  class `ytp-button`.
+- **Netflix**: before the box around `[data-uia="control-fullscreen-enter|exit"]`, copying that box's class and
+  the empty spacer element Netflix puts between buttons, so the row stays evenly spaced.
+- **Other sites**: a 40 px floating button over the video's top-right corner while the mouse moves over it.
+- **Matching the site's button**: box size from the full-screen button's `offsetWidth`/`offsetHeight` (layout
+  size: hover scaling doesn't change it) and the icon size from its computed CSS width/height (not
+  `getBoundingClientRect`, which includes the site's icon scaling). Copied only while the full-screen button is
+  at rest (not hovered or pressed), otherwise the enlarged hover state gets copied.
+- **Hover look**: classes the site adds to its full-screen button on hover are learned and given to ours on
+  hover. Plain `:hover` CSS rules reach ours anyway because ours carries the same classes.
+- **Never floats on Netflix or YouTube**: they remove their control bar while the controls are hidden; a
+  `MutationObserver` puts the button back the moment the bar returns, before it is painted.
+- **Icon**: a screen frame whose inner picture scales up to fill it when on. Built with DOM APIs, never
+  `innerHTML`: YouTube's Trusted Types policy rejects HTML strings and the button would silently not appear.
+- **Click**: fill on / off. **Scroll on it**: 5% per step (large mouse flicks up to 4 steps; trackpad deltas are
+  grouped). A tooltip shows "ISA FrameX", the zoom, and Click / Scroll hints.
+
+## Page script (`page.js`)
+- **Netflix quality lock**: hooks `JSON.parse` on netflix.com only. When a decoded message contains
+  `videoTracks`/`audioTracks` (camelCase now; old snake_case handled), each track keeps only the highest-bitrate
+  stream per `contentProfile`. Adds nothing, fakes nothing, leaves DRM alone. Must run before Netflix decodes
+  its stream list, so a page reload may be needed after installing.
+- **Netflix stats**: playing codec from `MediaSource.addSourceBuffer` (e.g. `dvhe.05.01` = Dolby Vision).
+  Bitrate, VMAF, frame rate and audio come from Netflix's own stats panel (`Control+Option+Shift+D`): while the
+  popup is open, `page.js` opens it with a synthetic key press, hides it (visibility hidden), reads it, and
+  closes it 4 s after the popup stops asking. This works even when the stream list was missed.
+- **YouTube**: the `#movie_player` API. `getStatsForNerds()` gives codecs with itags, resolution@fps and color;
+  `getPlayerResponse().streamingData.adaptiveFormats` gives per-itag bitrates; the lock calls
+  `setPlaybackQualityRange(best, best)` every 1.5 s when the playing quality isn't the top one listed.
+- **Bridge**: `fill.js` asks with `postMessage('isa-ask:<id>')`, `page.js` answers `isa-reply:<id>:<json>`.
+- Quality setting: `localStorage.isaFrameXQuality` (`off` disables). Fill state key: `isaframex:<host>`.
+
+## Popup
+620 px wide, two columns that end at the same height. Left: tier badge (4K UHD / Full HD …), Dolby Vision /
+HDR10 chip, resolution, bitrate, VMAF (Netflix) or quality (YouTube), fps; then codec, buffer, dropped frames,
+audio and a site cell (Streams kept on Netflix, Best offered on YouTube, the site name elsewhere). Right:
+Highest quality (Netflix and YouTube only), Fill the screen, eight aspect ratios (16:9 first), and the zoom slider
+(100–200%, 1% steps, marks every 5%, labels every 25%). `+`/`−` move the slider while the popup is open.
+
+## Testing
+- **Unit**: `bash tests/run.sh` (stream trimming, Dolby Vision details, zoom, keys, defaults, auto fill).
+- **Browser**: `CHROME=/path/to/chrome python3 tests/browser/run.py` and `.../hover.py`. Pages are served
+  under `https://www.netflix.com/...` through Playwright routing so the extension treats them as Netflix. Make
+  the test clip with `ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=24 -t 20 -pix_fmt yuv420p clip.mp4`.
+- **Live**: in a real browser, paste `fill.js` (minified, with a stub `browser` object) into the page, or load
+  the folder unpacked. Netflix allows one stream at a time on many plans: a second browser shows error M7020.
+- **Safari**: cannot be driven by automation here; verify by hand after loading the temporary extension.
+
+## Traps already hit
+- `innerHTML` throws on YouTube (Trusted Types) → build nodes with `createElement`/`createElementNS`.
+- Inserting a node before itself throws → insert before the site's full-screen button, not before our own node.
+- `getBoundingClientRect` includes transforms → use `offsetWidth` and computed styles to copy sizes.
+- Netflix removes its control bar when idle → no floating fallback on known sites, re-insert on DOM changes.
+- Pinning the video size broke `margin: auto` centring → measure and correct (see Fill engine).
+- Browsers require `version` in the manifest and show it on their extensions pages; it can't be hidden.
+- Changing Netflix's player may be against its terms of use; say so in the README.
