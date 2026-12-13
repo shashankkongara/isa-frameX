@@ -4,8 +4,8 @@
 
 # ISA FrameX
 
-A browser extension that fills the frame on any video player, locks the highest quality on Netflix and
-YouTube, and shows what is actually playing. It works in **Chrome, Safari, Edge, Brave, Arc** and other
+A browser extension for YouTube and Netflix: it fills the frame, locks the highest quality, and shows what
+is actually playing. It works in **Chrome, Safari, Edge, Brave, Arc** and other
 Chromium browsers.
 
 | Browser | Status |
@@ -28,7 +28,8 @@ Chromium browsers.
   for the top resolution.
 - **Live stats**: resolution, bitrate, VMAF, frame rate, codec, HDR / Dolby Vision, buffer, dropped frames
   and audio.
-- **Any player**: built into the control bar on Netflix and YouTube, floating over the video everywhere else.
+- **YouTube and Netflix only**: built into their control bar. On every other site the extension does nothing
+  and its toolbar button is greyed out.
 
 ## The player button
 <p align="center">
@@ -76,7 +77,7 @@ generated Xcode project, choose your Apple ID team for both targets and press ‚å
 Netflix plays in one browser at a time on many plans, so close it in other browsers while you use it here.
 
 ## How it works
-- `extension/fill.js` (every site): finds the main video, adds the ISA FrameX button, and enlarges the video
+- `extension/fill.js` (YouTube and Netflix): finds the main video, adds the ISA FrameX button, and enlarges the video
   around its centre with plain layout (no CSS transforms, which Safari mis-places for protected video). The end
   position is measured before each glide, so the centre stays put however the site lays out its player.
 - `extension/page.js` (Netflix and YouTube): the quality lock and the site's playback details.

@@ -39,12 +39,33 @@
     if (el.style.getPropertyValue(prop) !== value || el.style.getPropertyPriority(prop) !== 'important') {
       el.style.setProperty(prop, value, 'important');
     }
+    // Kept as the browser reads it back (it rewrites 1.00px as 1px, calc(), easing curves...).
+    if (original && original.el === el) want[prop] = el.style.getPropertyValue(prop);
   }
+
+  // What we last set on the video. Players such as YouTube's rewrite the video's inline size and position
+  // whenever they lay themselves out (on hovers, clicks, controls showing), and a plain style assignment
+  // replaces even an !important value. Each time that happens our values are put straight back, before
+  // anything is painted, and the player's new values become what is restored when fill is switched off.
+  // (Re-applying the zoom from the player's values instead made it snap back and glide up again.)
+  var want = {};
+  var guard = window.MutationObserver ? new MutationObserver(function () {
+    if (!original || !original.started) return;
+    var el = original.el;
+    Object.keys(want).forEach(function (p) {
+      var v = el.style.getPropertyValue(p);
+      if (v === want[p] && el.style.getPropertyPriority(p) === 'important') return;
+      if (original.values[p]) original.values[p] = [v, el.style.getPropertyPriority(p)];
+      el.style.setProperty(p, want[p], 'important');
+    });
+  }) : null;
 
   function remember(el) {
     if (original && original.el === el) return;
     restore();
     original = { el: el, values: {} };
+    want = {};
+    if (guard) guard.observe(el, { attributes: true, attributeFilter: ['style'] });
     PROPS.forEach(function (p) {
       original.values[p] = [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)];
     });
@@ -54,6 +75,8 @@
     clearTimeout(offTimer);
     if (!original) return;
     var el = original.el;
+    if (guard) { guard.takeRecords(); guard.disconnect(); }
+    want = {};
     PROPS.forEach(function (p) {
       var o = original.values[p];
       if (o[0]) el.style.setProperty(p, o[0], o[1]); else el.style.removeProperty(p);
@@ -140,6 +163,14 @@
 
   function centre(el) { var r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }
 
+  // Where the video's centre belongs right now: kept relative to the player box (or the video's parent), not
+  // the window, so scrolling the page (YouTube's watch page scrolls) can't push the picture off-centre.
+  function home(b) {
+    var ref = b.ref && b.ref.isConnected ? centre(b.ref) : [0, 0];
+    return [ref[0] + b.c0[0], ref[1] + b.c0[1]];
+  }
+  function boxSize(b) { return b.ref ? b.ref.clientWidth + 'x' + b.ref.clientHeight : ''; }
+
   // The player area to cover: the video's own box, or a larger box around it (the player) when that
   // box is centred on the video and no bigger than the window.
   function playerArea(v) {
@@ -168,7 +199,7 @@
 
   // Layout measured before we changed anything, reused between zoom steps so each step can glide from
   // the current size instead of snapping back to 100% first.
-  var base = null, offPending = false;
+  var base = null, offPending = false, fillLock = null;
 
   function layoutKey(v) {
     var p = v.parentElement;
@@ -191,6 +222,9 @@
       baseY: (pos === 'absolute' || pos === 'fixed' || pos === 'relative') ? (parseFloat(cs.top) || 0) : 0,
       ml: cs.marginLeft || '0px', mt: cs.marginTop || '0px',
       mr: cs.marginRight || '0px', mb: cs.marginBottom || '0px', area: playerArea(v) };
+    b.ref = b.area.el || v.parentElement;
+    if (b.ref) { var rc = centre(b.ref); b.c0 = [b.c0[0] - rc[0], b.c0[1] - rc[1]]; }
+    b.box = boxSize(b);
     geom = { pw: pw, ph: ph, dr: dr, vr: vr, area: b.area };
     return b;
   }
@@ -215,14 +249,21 @@
     // Picture can't be measured (Netflix): use the aspect ratio chosen in the popup.
     if (state.mode === 'ratio' && !readable(src) && state.shape > 0) cr = state.shape;
     var lk = layoutKey(video);
-    var key = [state.mode, state.zoom, state.shape, cr.toFixed(4), lk].join('|');
+    // The player button's zoom is worked out once and then stays put until the layout changes (window size,
+    // full screen, player size): later frame samples must not keep nudging it.
+    var key = [state.mode, state.zoom, state.shape, state.mode === 'fill' ? '' : cr.toFixed(4), lk].join('|');
     if (key === lastKey && original && original.el === video && video.style.getPropertyValue('width') === original.width) return;
 
     // Same layout as before: keep our current size and glide to the new one. New layout: measure afresh.
-    var fresh = !(base && base.el === video && base.lk === lk && original && original.el === video);
+    var fresh = !(base && base.el === video && base.lk === lk && original && original.el === video && boxSize(base) === base.box);
+    if (fresh) fillLock = null;
     if (fresh) { base = measureBase(video, cr, lk); if (!base) return; }
     var b = base, area = b.area;
-    var s = state.mode === 'zoom' ? Math.max(1, state.zoom) : state.mode === 'fill' ? fillZoom(geom, src) : zoomFor(cr);
+    var s;
+    if (state.mode === 'fill') {
+      if (!fillLock) fillLock = { s: fillZoom(geom, src) };
+      s = fillLock.s;
+    } else s = state.mode === 'zoom' ? Math.max(1, state.zoom) : zoomFor(cr);
     if (!isFinite(s) || s > 4) { info = 'skipped'; lastKey = key; return; }
     if (s < 1.001) {                     // nothing to zoom: go back to the page's own size
       if (original) { offPending = true; animateOff(); }
@@ -248,9 +289,9 @@
       else { setStyle(video, 'right', 'auto'); setStyle(video, 'bottom', 'auto'); }
       setStyle(video, 'left', px(b.baseX)); setStyle(video, 'top', px(b.baseY));
       // Pinning can move a video the site centred with auto margins or insets: measure and put it back.
-      var pr = video.getBoundingClientRect();
-      b.pinX = b.baseX + (b.c0[0] - (pr.left + pr.width / 2));
-      b.pinY = b.baseY + (b.c0[1] - (pr.top + pr.height / 2));
+      var pr = video.getBoundingClientRect(), hc = home(b);
+      b.pinX = b.baseX + (hc[0] - (pr.left + pr.width / 2));
+      b.pinY = b.baseY + (hc[1] - (pr.top + pr.height / 2));
       setStyle(video, 'left', px(b.pinX)); setStyle(video, 'top', px(b.pinY));
       if (!big) {
         if (area.el) clipTo(area.el);
@@ -286,8 +327,8 @@
     setStyle(video, 'width', px(W)); setStyle(video, 'height', px(H)); flowMargins(W, H);
     var gx = b.pinX - (W - b.ew) / 2, gy = b.pinY - (H - b.eh) / 2;
     setStyle(video, 'left', px(gx)); setStyle(video, 'top', px(gy));
-    var r = video.getBoundingClientRect();
-    gx += b.c0[0] - (r.left + r.width / 2); gy += b.c0[1] - (r.top + r.height / 2);
+    var r = video.getBoundingClientRect(), hc = home(b);
+    gx += hc[0] - (r.left + r.width / 2); gy += hc[1] - (r.top + r.height / 2);
     // Back to where it is now, then glide to the end.
     setStyle(video, 'width', now.w); setStyle(video, 'height', now.h);
     setStyle(video, 'left', now.l); setStyle(video, 'top', now.t);
@@ -353,6 +394,7 @@
 
   function setState(changes) {
     Object.assign(state, changes);
+    fillLock = null;
     try { var o = {}; o[KEY] = state; api.storage.local.set(o); } catch (e) { /* works without storage */ }
     var v = pickVideo();
     if (state.fill && v) sampleBars(v);

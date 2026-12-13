@@ -11,11 +11,11 @@ Repository: `shashankkongara/isa-frameX` (was `netflix-max-mac`; GitHub redirect
 ## Files
 | File | Runs in | Job |
 |---|---|---|
-| `extension/manifest.json` | – | MV3. `page.js` in the page's own world on Netflix and YouTube, `loader.js` as a fallback, `fill.js` on every site and frame |
-| `extension/fill.js` | every site (isolated world) | finds the main video, the fill/zoom engine, the in-player button, `+`/`−` and `⌥⇧B` keys, the bridge to the popup |
+| `extension/manifest.json` | – | MV3. `page.js` in the page's own world on Netflix and YouTube, `loader.js` as a fallback, `fill.js` in the top frame. All three only on YouTube and Netflix (also the `host_permissions`) |
+| `extension/fill.js` | YouTube and Netflix, top frame (isolated world) | finds the main video, the fill/zoom engine, the in-player button, `+`/`−` and `⌥⇧B` keys, the bridge to the popup |
 | `extension/page.js` | Netflix and YouTube pages (main world) | quality lock and the site's playback details |
 | `extension/loader.js` | Netflix and YouTube | adds `page.js` as a page script if the browser did not run it in the main world |
-| `extension/background.js` | service worker | the toolbar badge (ON) |
+| `extension/background.js` | service worker | the toolbar badge (ON); greys out the toolbar button (`action.disable`) on every tab that isn't YouTube or Netflix |
 | `extension/popup.*` | toolbar popup | wide two-column layout: Now playing (left), controls (right) |
 | `extension/icons/` | – | Chevron X logo at 16, 32, 48, 128 and 512 px |
 | `build.command` | Mac | wraps `extension/` into a Safari app with Xcode (`ISAFrameX`, `com.shashankkongara.ISAFrameX`) |
@@ -48,13 +48,26 @@ Repository: `shashankkongara/isa-frameX` (was `netflix-max-mac`; GitHub redirect
 - **Bars in the picture**: where frames are readable, 12 sampled frames find dark rows top and bottom and the
   real picture shape is used. Protected video is unreadable or black, so it falls back to the chosen shape.
 - **Defaults**: every page load starts off, mode `ratio`, 16:9, zoom 100%. Nothing from earlier is restored.
+- **Zoom stays put** (1.3): once applied, the zoom only changes when the user changes it or the layout changes
+  (window size, full screen, player box size). Three things used to move it on YouTube:
+  1. YouTube's player rewrites the video's inline `width/height/left/top` on hovers, clicks and control changes.
+     A plain `style.width = …` assignment replaces even an `!important` value, so the zoom snapped back and
+     glided up again. Now a `MutationObserver` on the video's `style` (`guard`) puts our values straight back
+     before paint (values kept in `want`, as the browser reads them back), and stores the player's new values
+     as the ones to restore when fill is switched off.
+  2. The centre was remembered in window coordinates, so after the watch page scrolled a re-apply moved the
+     picture. It is now kept relative to the player box (`home()`).
+  3. The player button's auto-fill zoom was recomputed as frame samples came in; it is now worked out once per
+     layout (`fillLock`).
+  Test: `tests/browser/youtube.py` (a YouTube-style page that rewrites the video's styles; hovers, clicks, scrolls).
 
 ## In-player button
 - **YouTube**: inside `.ytp-right-controls-right` (or `.ytp-right-controls`), before `.ytp-fullscreen-button`,
   class `ytp-button`.
 - **Netflix**: before the box around `[data-uia="control-fullscreen-enter|exit"]`, copying that box's class and
   the empty spacer element Netflix puts between buttons, so the row stays evenly spaced.
-- **Other sites**: a 40 px floating button over the video's top-right corner while the mouse moves over it.
+- **Other sites**: since 1.3 the extension only runs on YouTube and Netflix (owner's choice). The floating-button
+  code in `fill.js` is still there, unused, in case other sites come back.
 - **Matching the site's button**: box size from the full-screen button's `offsetWidth`/`offsetHeight` (layout
   size: hover scaling doesn't change it) and the icon size from its computed CSS width/height (not
   `getBoundingClientRect`, which includes the site's icon scaling). Copied only while the full-screen button is
@@ -92,7 +105,7 @@ Highest quality (Netflix and YouTube only), Fill the screen, eight aspect ratios
 
 ## Testing
 - **Unit**: `bash tests/run.sh` (stream trimming, Dolby Vision details, zoom, keys, defaults, auto fill).
-- **Browser**: `CHROME=/path/to/chrome python3 tests/browser/run.py` and `.../hover.py`. Pages are served
+- **Browser**: `CHROME=/path/to/chrome python3 tests/browser/run.py`, `.../hover.py` and `.../youtube.py`. Pages are served
   under `https://www.netflix.com/...` through Playwright routing so the extension treats them as Netflix. Make
   the test clip with `ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=24 -t 20 -pix_fmt yuv420p clip.mp4`.
 - **Live**: in a real browser, paste `fill.js` (minified, with a stub `browser` object) into the page, or load
@@ -104,6 +117,8 @@ Highest quality (Netflix and YouTube only), Fill the screen, eight aspect ratios
 - Inserting a node before itself throws → insert before the site's full-screen button, not before our own node.
 - `getBoundingClientRect` includes transforms → use `offsetWidth` and computed styles to copy sizes.
 - Netflix removes its control bar when idle → no floating fallback on known sites, re-insert on DOM changes.
+- YouTube rewrites the video's inline size on hovers/clicks → guard the styles with a MutationObserver; compare
+  against values as the browser reads them back (`1.00px` → `1px`, `calc()` and easing get rewritten).
 - Pinning the video size broke `margin: auto` centring → measure and correct (see Fill engine).
 - Browsers require `version` in the manifest and show it on their extensions pages; it can't be hidden.
 - Changing Netflix's player may be against its terms of use; say so in the README.

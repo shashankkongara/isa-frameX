@@ -1,0 +1,47 @@
+# Browser test: on a YouTube-style player that keeps rewriting the video's inline size, the zoom from the
+# player button must stay exactly where it was put (no creeping, no snapping back and gliding up again),
+# also after the page scrolls, until the button is clicked again. Needs playwright + clip.mp4.
+import json,os,sys
+from playwright.sync_api import sync_playwright
+HERE=os.path.dirname(os.path.abspath(__file__))
+fill=open(os.path.join(HERE,'..','..','extension','fill.js')).read()
+shim="globalThis.browser={storage:{local:{get:async()=>({}),set(){}}},runtime:{sendMessage(){},onMessage:{addListener(f){window.__isaHandler=f}}}};"
+html=open(os.path.join(HERE,'youtube.html')).read()
+clip=open(os.path.join(HERE,'clip.mp4'),'rb').read()
+def handle(route):
+    if route.request.url.endswith('/clip.mp4'): route.fulfill(status=200,body=clip,headers={'Content-Type':'video/mp4'})
+    else: route.fulfill(status=200,body=html,headers={'Content-Type':'text/html'})
+WATCH="""()=>{const v=document.querySelector('video'),p=document.getElementById('movie_player');window.__s=[];
+ (function f(){const r=v.getBoundingClientRect(),q=p.getBoundingClientRect();
+  window.__s.push([r.width,r.left+r.width/2-(q.left+q.width/2),r.top+r.height/2-(q.top+q.height/2)]);requestAnimationFrame(f);})();}"""
+ok=True
+with sync_playwright() as pw:
+    b=pw.chromium.launch(executable_path=os.environ.get('CHROME') or None,args=['--autoplay-policy=no-user-gesture-required'])
+    pg=b.new_page(viewport={'width':1280,'height':800})
+    pg.route('https://www.youtube.com/**',handle)
+    pg.add_init_script(shim)
+    pg.goto('https://www.youtube.com/watch?v=test')
+    pg.add_script_tag(content=fill)
+    pg.wait_for_function("document.querySelector('video').readyState>=2")
+    pg.wait_for_timeout(1300)
+    pg.hover('.isa-framex-btn'); pg.click('.isa-framex-btn')
+    pg.wait_for_timeout(800)
+    w0=pg.evaluate("document.querySelector('video').getBoundingClientRect().width")
+    pg.evaluate(WATCH)
+    # use the page: hover and click elsewhere, scroll, wait through the player's own re-layouts
+    for i in range(6):
+        pg.mouse.move(100+i*150,700); pg.wait_for_timeout(150)
+        pg.mouse.move(500,300); pg.wait_for_timeout(150)
+    pg.click('#elsewhere'); pg.mouse.wheel(0,300); pg.wait_for_timeout(600)
+    pg.mouse.move(400,200); pg.wait_for_timeout(1500)
+    s=pg.evaluate("window.__s")
+    writes=pg.evaluate("window.__ytWrites")
+    ws=[x[0] for x in s]; drift=max(max(abs(x[1]),abs(x[2])) for x in s)
+    res={'zoomedWidth':round(w0,1),'minWidth':round(min(ws),1),'maxWidth':round(max(ws),1),'frames':len(s),
+         'playerWrites':writes,'maxCentreDrift':round(drift,2)}
+    pg.click('.isa-framex-btn'); pg.wait_for_timeout(900)
+    res['offWidth']=round(pg.evaluate("document.querySelector('video').getBoundingClientRect().width"),1)
+    b.close()
+res['pass']=w0>960*1.1 and max(ws)-min(ws)<1 and drift<1 and abs(res['offWidth']-960)<1
+print(json.dumps(res,indent=1))
+sys.exit(0 if res['pass'] else 1)

@@ -1,0 +1,25 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#0f0f0f;height:3000px;font-family:sans-serif;color:#fff}
+#movie_player{position:relative;width:960px;height:640px;margin:80px 0 0 40px;background:#000;overflow:hidden}
+.html5-video-container{position:relative;z-index:10}
+video{position:absolute}
+.ytp-chrome-bottom{position:absolute;left:12px;right:12px;bottom:0;height:48px;z-index:60}
+.ytp-right-controls{float:right;height:48px;display:flex}
+.ytp-button{width:48px;height:48px;border:0;background:none;padding:0 2px;color:#fff;cursor:pointer}
+.ytp-button svg{width:100%;height:100%}
+#elsewhere{margin:40px;width:300px;height:80px;background:#333}
+</style></head><body>
+<div id="movie_player"><div class="html5-video-container"><video class="video-stream html5-main-video" src="/clip.mp4" muted loop autoplay playsinline></video></div>
+<div class="ytp-chrome-bottom"><div class="ytp-right-controls"><button class="ytp-button ytp-settings-button"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="8" fill="#fff"/></svg></button><button class="ytp-button ytp-fullscreen-button"><svg viewBox="0 0 36 36"><rect x="10" y="10" width="16" height="16" fill="none" stroke="#fff" stroke-width="2"/></svg></button></div></div></div>
+<div id="elsewhere">related video</div>
+<script>
+// Like YouTube's player: it writes the video's size and position inline (plain assignments, no !important)
+// whenever it lays itself out: on mouse moves over the page, clicks, and every so often.
+const v=document.querySelector('video'),p=document.getElementById('movie_player');
+window.__ytWrites=0;
+function layout(){window.__ytWrites++;v.style.width=p.clientWidth+'px';v.style.height=p.clientHeight+'px';v.style.left='0px';v.style.top='0px';}
+layout();
+document.addEventListener('mouseover',layout,true);
+document.addEventListener('click',layout,true);
+setInterval(layout,700);
+</script></body></html>
