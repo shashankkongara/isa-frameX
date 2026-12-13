@@ -256,12 +256,15 @@
 
     // Same layout as before: keep our current size and glide to the new one. New layout: measure afresh.
     var fresh = !(base && base.el === video && base.lk === lk && original && original.el === video && boxSize(base) === base.box);
-    if (fresh) fillLock = null;
     if (fresh) { base = measureBase(video, cr, lk); if (!base) return; }
     var b = base, area = b.area;
     var s;
     if (state.mode === 'fill') {
-      if (!fillLock) fillLock = { s: fillZoom(geom, src) };
+      // Kept for the same window, full screen state and player size, also when YouTube plays the next video
+      // (or a different resolution) in the same player.
+      var view = [innerWidth, innerHeight, !!(document.fullscreenElement || document.webkitFullscreenElement),
+        Math.round(area.w) + 'x' + Math.round(area.h)].join('|');
+      if (!fillLock || fillLock.view !== view) fillLock = { view: view, s: fillZoom(geom, src) };
       s = fillLock.s;
     } else s = state.mode === 'zoom' ? Math.max(1, state.zoom) : zoomFor(cr);
     if (!isFinite(s) || s > 4) { info = 'skipped'; lastKey = key; return; }
@@ -363,7 +366,9 @@
     var cr = g.vr;
     if (measured && measured.ratio && measured.src === src) cr = measured.ratio;
     var z = zoomFor(cr, g);
-    if (z < 1.01 && !readable(src)) z = zoomFor(2.39, g);
+    // Not on YouTube: its video is readable, it just hasn't been sampled yet right after a new video starts,
+    // and guessing 2.39 there made the zoom jump up when the next video began.
+    if (z < 1.01 && !readable(src) && SITE !== 'youtube') z = zoomFor(2.39, g);
     return z;
   }
   function zoomNow(g) {
@@ -639,7 +644,8 @@
   function slot() {
     var yt = document.querySelector('.ytp-right-controls-right') || document.querySelector('.ytp-right-controls');
     if (yt) {
-      var fsb = yt.querySelector('.ytp-fullscreen-button');
+      // Ours copies the full screen button's classes, so never pick ours as the full screen button.
+      var fsb = yt.querySelector('.ytp-fullscreen-button:not(.isa-framex-btn)');
       return { parent: fsb && fsb.parentNode ? fsb.parentNode : yt, before: fsb || null, ref: fsb, cls: 'ytp-button' };
     }
     var nf = document.querySelector('[data-uia="control-fullscreen-enter"],[data-uia="control-fullscreen-exit"]');
@@ -671,7 +677,7 @@
         (s.wrap && s.wrap.matches(':hover')));
       if (s.ref) learnHover(s.ref, s.wrap);
       if (resting || !btn.isConnected) {
-        if (s.ref) rest = { ref: s.ref, cls: s.ref.className, wrapCls: s.wrap ? s.wrap.className : '' };
+        if (s.ref) rest = { ref: s.ref, cls: classDiff(s.ref.className, '').join(' '), wrapCls: s.wrap ? classDiff(s.wrap.className, '').join(' ') : '' };
         btn.style.cssText = '';
         btn.className = (rest && rest.ref === s.ref ? rest.cls : s.cls) + ' isa-framex-btn' + (state.fill ? ' isa-on' : '');
         if (btnHovered) hoverAdd.forEach(function (c) { btn.classList.add(c); });

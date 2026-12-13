@@ -9,7 +9,7 @@ shim="globalThis.browser={storage:{local:{get:async()=>({}),set(){}}},runtime:{s
 html=open(os.path.join(HERE,'youtube.html')).read()
 clip=open(os.path.join(HERE,'clip.mp4'),'rb').read()
 def handle(route):
-    if route.request.url.endswith('/clip.mp4'): route.fulfill(status=200,body=clip,headers={'Content-Type':'video/mp4'})
+    if '/clip' in route.request.url: route.fulfill(status=200,body=clip,headers={'Content-Type':'video/mp4'})
     else: route.fulfill(status=200,body=html,headers={'Content-Type':'text/html'})
 WATCH="""()=>{const v=document.querySelector('video'),p=document.getElementById('movie_player');window.__s=[];
  (function f(){const r=v.getBoundingClientRect(),q=p.getBoundingClientRect();
@@ -34,14 +34,19 @@ with sync_playwright() as pw:
         pg.mouse.move(500,300); pg.wait_for_timeout(150)
     pg.click('#elsewhere'); pg.mouse.wheel(0,300); pg.wait_for_timeout(600)
     pg.mouse.move(400,200); pg.wait_for_timeout(1500)
+    # YouTube plays the next video in the same player: the zoom must not change (it used to jump up while the
+    # new video had not been sampled yet). Same clip under a new address = a new, unsampled video.
+    pg.evaluate("()=>{const v=document.querySelector('video');v.src='/clip-next.mp4?'+Date.now();v.play();}")
+    pg.wait_for_timeout(2500)
     s=pg.evaluate("window.__s")
+    cls=pg.evaluate("document.querySelector('.isa-framex-btn').className")
     writes=pg.evaluate("window.__ytWrites")
     ws=[x[0] for x in s]; drift=max(max(abs(x[1]),abs(x[2])) for x in s)
     res={'zoomedWidth':round(w0,1),'minWidth':round(min(ws),1),'maxWidth':round(max(ws),1),'frames':len(s),
-         'playerWrites':writes,'maxCentreDrift':round(drift,2)}
+         'playerWrites':writes,'buttonClass':cls,'maxCentreDrift':round(drift,2)}
     pg.click('.isa-framex-btn'); pg.wait_for_timeout(900)
     res['offWidth']=round(pg.evaluate("document.querySelector('video').getBoundingClientRect().width"),1)
     b.close()
-res['pass']=w0>960*1.1 and max(ws)-min(ws)<1 and drift<1 and abs(res['offWidth']-960)<1
+res['pass']=cls.count('isa-framex-btn')==1 and w0>960*1.1 and max(ws)-min(ws)<1 and drift<1 and abs(res['offWidth']-960)<1
 print(json.dumps(res,indent=1))
 sys.exit(0 if res['pass'] else 1)

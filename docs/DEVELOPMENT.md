@@ -57,8 +57,12 @@ Repository: `shashankkongara/isa-frameX` (was `netflix-max-mac`; GitHub redirect
      as the ones to restore when fill is switched off.
   2. The centre was remembered in window coordinates, so after the watch page scrolled a re-apply moved the
      picture. It is now kept relative to the player box (`home()`).
-  3. The player button's auto-fill zoom was recomputed as frame samples came in; it is now worked out once per
-     layout (`fillLock`).
+  3. The player button's auto-fill zoom was recomputed whenever the video changed. Clicking another video
+     (YouTube keeps the same player) jumped it from 107% to 135%: the new video wasn't sampled yet, so the 2.39
+     guess for protected video kicked in. The zoom is now worked out once per window size / full screen /
+     player size (`fillLock`), and the 2.39 guess is never used on YouTube (its video is readable).
+  4. `slot()` found our own button as `.ytp-fullscreen-button` (ours copies its classes), so the button's
+     class list grew every second. It now skips `.isa-framex-btn` and drops `isa-` classes when copying.
   Test: `tests/browser/youtube.py` (a YouTube-style page that rewrites the video's styles; hovers, clicks, scrolls).
 
 ## In-player button
