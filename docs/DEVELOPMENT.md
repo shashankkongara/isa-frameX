@@ -67,6 +67,12 @@ Repository: `shashankkongara/isa-frameX` (was `netflix-max-mac`; GitHub redirect
      can still be scrolled by focus / `scrollIntoView` / script, and with the enlarged video spilling out it got
      scrolled (seen live: `scrollTop` 141 px). `measureBase` records the scroll position of every box from the
      video up to the player box (`b.scrolls`), and `keepScroll()` puts it back on any scroll event and each apply.
+  6. (1.5) Full screen in/out was jumpy: each layout change restored the page's size and glided up from 100%,
+     and the window `resize` event came a few frames late. Now a `ResizeObserver` on the player box re-measures
+     in the same frame, a layout-only change (`relayout`: not a user action) jumps straight to the new size, and
+     if the site hasn't fitted the video into the new box yet (YouTube does it ~60 ms later), `measureBase` uses
+     the previous box and measures the video as fitted and centred. The `guard` also re-measures when the site
+     writes genuinely new values (its new layout), not just re-writes the same ones.
   Test: `tests/browser/youtube.py` (a YouTube-style page that rewrites the video's styles; hovers, clicks, scrolls).
 
 ## In-player button
@@ -101,6 +107,12 @@ Repository: `shashankkongara/isa-frameX` (was `netflix-max-mac`; GitHub redirect
 - **YouTube**: the `#movie_player` API. `getStatsForNerds()` gives codecs with itags, resolution@fps and color;
   `getPlayerResponse().streamingData.adaptiveFormats` gives per-itag bitrates; the lock calls
   `setPlaybackQualityRange(best, best)` every 1.5 s when the playing quality isn't the top one listed.
+  With the lock on, `page.js` also writes YouTube's own quality setting (`localStorage['yt-player-quality']`,
+  quality 4320 = highest available) at document_start, so each video starts at its best. The popup's YouTube
+  quality is what is being decoded (`getStatsForNerds().resolution`, named by 16:9 height: 3840x1608 = 2160p,
+  plus fps over 30 and HDR), matching YouTube's own menu label ("2160p60 HDR"). Unit test: `tests/youtube.test.js`.
+  The lock is a per-site setting (`localStorage.isaFrameXQuality`); on 14 Dec it had been left `off` on YouTube
+  in the owner's Chrome, which looked like the lock not working.
 - **Bridge**: `fill.js` asks with `postMessage('isa-ask:<id>')`, `page.js` answers `isa-reply:<id>:<json>`.
 - Quality setting: `localStorage.isaFrameXQuality` (`off` disables). Fill state key: `isaframex:<host>`.
 

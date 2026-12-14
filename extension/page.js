@@ -256,6 +256,16 @@
   // YouTube's own player offers its stats and a quality setting, so nothing is changed in its data:
   // the lock simply asks the player for the top quality it lists, whenever a video starts.
   var IS_YOUTUBE = /(^|\.)youtube\.com$/.test(location.hostname);
+  // YouTube keeps the viewer's quality choice in its own setting (the same one its Quality menu writes). With the
+  // lock on, ask for the top (4320 = the highest it offers, capped to what each video has) before the player
+  // starts, so every video begins at its best quality instead of starting low and switching up.
+  if (IS_YOUTUBE && lock) {
+    try {
+      var now = Date.now();
+      localStorage.setItem('yt-player-quality', JSON.stringify({ data: JSON.stringify({ quality: 4320, previousQuality: 4320 }),
+        expiration: now + 30 * 864e5, creation: now }));
+    } catch (e) { /* storage blocked: the player calls below still apply */ }
+  }
   var YT_HEIGHT = { highres: 4320, hd2880: 2880, hd2160: 2160, hd1440: 1440, hd1080: 1080, hd720: 720,
     large: 480, medium: 360, small: 240, tiny: 144 };
   function ytPlayer() {
@@ -304,9 +314,23 @@
     if (af) { out.audioKbps = Math.round((af.averageBitrate || af.bitrate) / 1000); out.channels = af.audioChannels === 6 ? '5.1' : af.audioChannels === 2 ? '2.0' : null; }
     var best = ytBest(p);
     if (best && YT_HEIGHT[best]) out.best = { h: YT_HEIGHT[best], w: Math.round(YT_HEIGHT[best] * 16 / 9), kbps: null };
+    // What is actually being decoded right now (the stream's own size and frame rate), like YouTube's own menu
+    // shows it ("2160p60 HDR"), not the quality last asked for, which can differ while YouTube switches.
+    var playing = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)/.exec(String(s.resolution || ''));
+    var ph = playing ? Number(playing[2]) : out.height, pf = playing ? Number(playing[3]) : out.nominalFps;
+    if (playing) { out.width = Number(playing[1]); out.height = ph; }
+    var hdr = /HDR10/.test(out.codec || '');
+    // YouTube names a stream by its 16:9 height: a 3840x1608 widescreen film is still "2160p".
+    var cls = function (w, h) {
+      var t = Math.max(h || 0, Math.round((w || 0) * 9 / 16)), sizes = [4320, 2880, 2160, 1440, 1080, 720, 480, 360, 240, 144];
+      for (var i = 0; i < sizes.length; i++) if (t >= sizes[i] * 0.9) return sizes[i];
+      return t || null;
+    };
+    var nowH = cls(out.width, ph);
     var q = p.getPlaybackQuality();
-    out.quality = YT_HEIGHT[q] ? YT_HEIGHT[q] + 'p' : q;
-    out.extra = { label: 'Best offered', value: best && YT_HEIGHT[best] ? YT_HEIGHT[best] + 'p' + (q === best ? ' ✓' : '') : '–' };
+    out.quality = nowH ? nowH + 'p' + (pf && pf > 32 ? Math.round(pf) : '') + (hdr ? ' HDR' : '') : (YT_HEIGHT[q] ? YT_HEIGHT[q] + 'p' : q);
+    var bestH = best && YT_HEIGHT[best];
+    out.extra = { label: 'Best offered', value: bestH ? bestH + 'p' + (nowH && nowH >= bestH ? ' ✓' : '') : '–' };
     return out;
   }
 

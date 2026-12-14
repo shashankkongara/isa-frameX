@@ -51,13 +51,19 @@
   var want = {};
   var guard = window.MutationObserver ? new MutationObserver(function () {
     if (!original || !original.started) return;
-    var el = original.el;
+    var el = original.el, moved = false;
     Object.keys(want).forEach(function (p) {
       var v = el.style.getPropertyValue(p);
       if (v === want[p] && el.style.getPropertyPriority(p) === 'important') return;
-      if (original.values[p]) original.values[p] = [v, el.style.getPropertyPriority(p)];
+      if (original.values[p]) {
+        if (v !== original.values[p][0]) moved = true;
+        original.values[p] = [v, el.style.getPropertyPriority(p)];
+      }
       el.style.setProperty(p, want[p], 'important');
     });
+    // New values (not the same ones written again): the player laid itself out anew, for example a moment
+    // after full screen changed. Measure again from its new layout (instantly, see `relayout` in apply).
+    if (moved && base) { base.lk = ''; schedule(); }
   }) : null;
 
   function remember(el) {
@@ -179,6 +185,9 @@
   document.addEventListener('scroll', function (e) {
     if (e.target !== document && base && base.scrolls && base.scrolls.some(function (x) { return x[0] === e.target; })) keepScroll();
   }, true);
+  var boxWatch = window.ResizeObserver ? new ResizeObserver(function () {
+    if (state.fill && base && boxSize(base) !== base.box) apply();
+  }) : null;
   function boxSize(b) { return b.ref ? b.ref.clientWidth + 'x' + b.ref.clientHeight : ''; }
 
   // The player area to cover: the video's own box, or a larger box around it (the player) when that
@@ -209,7 +218,7 @@
 
   // Layout measured before we changed anything, reused between zoom steps so each step can glide from
   // the current size instead of snapping back to 100% first.
-  var base = null, offPending = false, fillLock = null;
+  var base = null, offPending = false, fillLock = null, userChange = false;
 
   function layoutKey(v) {
     var p = v.parentElement;
@@ -217,21 +226,33 @@
       !!(document.fullscreenElement || document.webkitFullscreenElement)].join('|');
   }
 
-  function measureBase(v, cr, lk) {
+  function measureBase(v, cr, lk, prevBox) {
     restore();                         // the page's own layout (instant, nothing painted in between)
     var ew = v.offsetWidth, eh = v.offsetHeight;
     if (!ew || !eh) return null;
     var vr = v.videoWidth / v.videoHeight, cs = getComputedStyle(v), fit = cs.objectFit;
+    var area = playerArea(v), c0 = centre(v);
+    // Re-measuring after a layout change (full screen in or out): the player box has its new size this frame, but
+    // the site may only fit the video into it a few frames later (YouTube does). Use the same box as before, and
+    // if the video doesn't fit it yet, measure as if it did (fitted and centred, as the site will put it), so the
+    // zoom is right straight away instead of waiting, or briefly switching off.
+    if (prevBox && prevBox.isConnected && prevBox.contains(v)) {
+      area = { w: prevBox.clientWidth, h: prevBox.clientHeight, el: prevBox };
+      if (area.w && area.h && Math.abs(ew - area.w) > 2 && Math.abs(eh - area.h) > 2) {
+        ew = Math.min(area.w, area.h * vr); eh = ew / vr;
+        c0 = centre(prevBox);
+      }
+    }
     var dr = fit === 'fill' ? ew / eh : vr, pw, ph;
     if (fit === 'fill') { pw = ew; ph = eh; }
     else if (fit === 'cover') { pw = Math.max(ew, eh * dr); ph = pw / dr; }
     else { pw = Math.min(ew, eh * dr); ph = pw / dr; }
     var pos = cs.position, flow = !(pos === 'absolute' || pos === 'fixed');
-    var b = { el: v, lk: lk, ew: ew, eh: eh, c0: centre(v), pos: pos, flow: flow,
+    var b = { el: v, lk: lk, ew: ew, eh: eh, c0: c0, pos: pos, flow: flow,
       baseX: (pos === 'absolute' || pos === 'fixed' || pos === 'relative') ? (parseFloat(cs.left) || 0) : 0,
       baseY: (pos === 'absolute' || pos === 'fixed' || pos === 'relative') ? (parseFloat(cs.top) || 0) : 0,
       ml: cs.marginLeft || '0px', mt: cs.marginTop || '0px',
-      mr: cs.marginRight || '0px', mb: cs.marginBottom || '0px', area: playerArea(v) };
+      mr: cs.marginRight || '0px', mb: cs.marginBottom || '0px', area: area };
     b.ref = b.area.el || v.parentElement;
     // The player box hides what spills out of it (overflow: hidden), but a box like that can still be scrolled
     // by script, focus or scrollIntoView. With the enlarged video spilling out, YouTube's player got scrolled
@@ -243,6 +264,9 @@
     }
     if (b.ref) { var rc = centre(b.ref); b.c0 = [b.c0[0] - rc[0], b.c0[1] - rc[1]]; }
     b.box = boxSize(b);
+    // Hear about the player box changing size (full screen in or out) in the same frame, before it is painted,
+    // rather than a few frames later from the window's resize event.
+    if (boxWatch) { boxWatch.disconnect(); if (b.ref) boxWatch.observe(b.ref); }
     geom = { pw: pw, ph: ph, dr: dr, vr: vr, area: b.area };
     return b;
   }
@@ -253,6 +277,7 @@
     if (!video || !video.videoWidth) { restore(); lastKey = ''; info = ''; return; }
     if (!state.fill) {
       // Glide back once, then let go of the video.
+      userChange = false;
       if (original && original.el === video && !offPending) { offPending = true; animateOff(); }
       else if (!original) offPending = false;
       lastKey = ''; info = '';
@@ -275,7 +300,12 @@
     // Same layout as before: keep our current size and glide to the new one. New layout: measure afresh.
     keepScroll();
     var fresh = !(base && base.el === video && base.lk === lk && original && original.el === video && boxSize(base) === base.box);
-    if (fresh) { base = measureBase(video, cr, lk); if (!base) return; }
+    // Already zoomed and only the layout changed (full screen in or out, window or player resized): go straight to
+    // the new size in the same frame. Measuring restores the page's own size for an instant; gliding up from there
+    // showed the picture shrink back and zoom in again on every full screen change.
+    var relayout = fresh && !userChange && !!(original && original.el === video && original.started);
+    userChange = false;
+    if (fresh) { base = measureBase(video, cr, lk, relayout && base && base.area.el); if (!base) return; }
     var b = base, area = b.area;
     var s;
     if (state.mode === 'fill') {
@@ -321,7 +351,7 @@
       }
       void video.offsetWidth;            // commit the starting point before the transition begins
     }
-    glideTo(W, H);
+    glideTo(W, H, relayout);
     if (!big && !area.el) {
       // No player box to hide the overflow (rare): clip the video itself.
       var ix = Math.max(0, (W - area.w) / 2), iy = Math.max(0, (H - area.h) / 2);
@@ -341,7 +371,7 @@
     setStyle(video, 'margin-right', 'calc(' + base.mr + ' - ' + px(W - base.ew) + ')');
     setStyle(video, 'margin-bottom', 'calc(' + base.mb + ' - ' + px(H - base.eh) + ')');
   }
-  function glideTo(W, H) {
+  function glideTo(W, H, instant) {
     var b = base, cs = getComputedStyle(video);
     // Where the video is right now (part-way through an earlier glide, if one is running).
     var now = { w: cs.width, h: cs.height, l: cs.left, t: cs.top, mr: cs.marginRight, mb: cs.marginBottom };
@@ -355,6 +385,16 @@
     setStyle(video, 'width', now.w); setStyle(video, 'height', now.h);
     setStyle(video, 'left', now.l); setStyle(video, 'top', now.t);
     if (b.flow) { setStyle(video, 'margin-right', now.mr); setStyle(video, 'margin-bottom', now.mb); }
+    if (instant) {
+      setStyle(video, 'width', px(W)); setStyle(video, 'height', px(H)); flowMargins(W, H);
+      setStyle(video, 'left', px(gx)); setStyle(video, 'top', px(gy));
+      void video.offsetWidth;
+      var el = video;   // later zoom changes glide again
+      requestAnimationFrame(function () { requestAnimationFrame(function () {
+        if (original && original.el === el && state.fill) setStyle(el, 'transition', TRANSITION);
+      }); });
+      return;
+    }
     void video.offsetWidth;
     setStyle(video, 'transition', TRANSITION);
     setStyle(video, 'width', px(W)); setStyle(video, 'height', px(H)); flowMargins(W, H);
@@ -419,6 +459,7 @@
   function setState(changes) {
     Object.assign(state, changes);
     fillLock = null;
+    userChange = true;
     try { var o = {}; o[KEY] = state; api.storage.local.set(o); } catch (e) { /* works without storage */ }
     var v = pickVideo();
     if (state.fill && v) sampleBars(v);

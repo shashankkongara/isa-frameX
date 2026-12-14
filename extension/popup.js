@@ -35,7 +35,7 @@ function render(r) {
   // hero
   const w = p.width || b.width, h = p.height || b.height;
   set('res', w && h ? w + ' × ' + h : '–');
-  const [t, cls] = tier(h || 0);
+  const [t, cls] = tier(Math.max(h || 0, Math.round((w || 0) * 9 / 16)));  // 3840x1608 is still 4K
   set('tier', t || '–'); $('tier').className = 'tier ' + cls;
   const hdr = /Dolby Vision/.test(p.codec || '') ? 'DOLBY VISION' : /HDR10/.test(p.codec || '') ? 'HDR10' : '';
   $('hdr').hidden = !hdr; set('hdr', hdr);
