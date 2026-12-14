@@ -63,6 +63,10 @@ Repository: `shashankkongara/isa-frameX` (was `netflix-max-mac`; GitHub redirect
      player size (`fillLock`), and the 2.39 guess is never used on YouTube (its video is readable).
   4. `slot()` found our own button as `.ytp-fullscreen-button` (ours copies its classes), so the button's
      class list grew every second. It now skips `.isa-framex-btn` and drops `isa-` classes when copying.
+  5. (1.4) Leaving full screen moved the picture up: YouTube's `#movie_player` is `overflow: hidden`, but such a box
+     can still be scrolled by focus / `scrollIntoView` / script, and with the enlarged video spilling out it got
+     scrolled (seen live: `scrollTop` 141 px). `measureBase` records the scroll position of every box from the
+     video up to the player box (`b.scrolls`), and `keepScroll()` puts it back on any scroll event and each apply.
   Test: `tests/browser/youtube.py` (a YouTube-style page that rewrites the video's styles; hovers, clicks, scrolls).
 
 ## In-player button
@@ -121,6 +125,7 @@ Highest quality (Netflix and YouTube only), Fill the screen, eight aspect ratios
 - Inserting a node before itself throws → insert before the site's full-screen button, not before our own node.
 - `getBoundingClientRect` includes transforms → use `offsetWidth` and computed styles to copy sizes.
 - Netflix removes its control bar when idle → no floating fallback on known sites, re-insert on DOM changes.
+- `overflow: hidden` boxes can still be scrolled (focus, scrollIntoView) → pin their scroll while zoomed.
 - YouTube rewrites the video's inline size on hovers/clicks → guard the styles with a MutationObserver; compare
   against values as the browser reads them back (`1.00px` → `1px`, `calc()` and easing get rewritten).
 - Pinning the video size broke `margin: auto` centring → measure and correct (see Fill engine).

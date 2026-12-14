@@ -44,9 +44,28 @@ with sync_playwright() as pw:
     ws=[x[0] for x in s]; drift=max(max(abs(x[1]),abs(x[2])) for x in s)
     res={'zoomedWidth':round(w0,1),'minWidth':round(min(ws),1),'maxWidth':round(max(ws),1),'frames':len(s),
          'playerWrites':writes,'buttonClass':cls,'maxCentreDrift':round(drift,2)}
+    # Full screen and back, twice: the frame must come back to exactly where it was (it used to end up moved up,
+    # because YouTube lays the player out again after ISA FrameX had already measured it).
+    RECT="()=>{const r=document.querySelector('video').getBoundingClientRect(),q=document.getElementById('movie_player').getBoundingClientRect();return [r.width,r.height,r.left-q.left,r.top-q.top].map(x=>Math.round(x*10)/10)}"
+    pg.evaluate("scrollTo(0,0)"); pg.wait_for_timeout(300)
+    before=pg.evaluate(RECT); fs=[]; trips=[]
+    # The player box is overflow: hidden but can still be scrolled by script/focus (YouTube did this on leaving
+    # full screen, moving the picture up). It must snap straight back.
+    pg.evaluate("()=>{const p=document.getElementById('movie_player');p.scrollTop=141;p.scrollLeft=40;}"); pg.wait_for_timeout(300)
+    res['afterPlayerScrolled']=pg.evaluate(RECT); res['playerScrollTop']=pg.evaluate("document.getElementById('movie_player').scrollTop")
+    for i in range(2):
+        pg.evaluate("document.getElementById('movie_player').requestFullscreen()"); pg.wait_for_timeout(1200)
+        fs.append(pg.evaluate(RECT)+[pg.evaluate("innerWidth"),pg.evaluate("innerHeight")])
+        pg.evaluate("document.exitFullscreen()"); pg.wait_for_timeout(1200)
+        trips.append(pg.evaluate(RECT))
+    res['beforeFullscreen']=before; res['inFullscreen']=fs; res['afterFullscreen']=trips
+    fsOk=all(max(abs(a-b) for a,b in zip(t,before))<1 for t in trips+[res['afterPlayerScrolled']]) and res['playerScrollTop']==0
+    # in full screen the picture covers the screen, centred
+    fsOk=fsOk and all(f[0]>=f[4]-1 and f[1]>=f[5]-1 and abs(f[2]+f[0]/2-f[4]/2)<1 and abs(f[3]+f[1]/2-f[5]/2)<1 for f in fs)
+    res['fullscreenOk']=fsOk
     pg.click('.isa-framex-btn'); pg.wait_for_timeout(900)
     res['offWidth']=round(pg.evaluate("document.querySelector('video').getBoundingClientRect().width"),1)
     b.close()
-res['pass']=cls.count('isa-framex-btn')==1 and w0>960*1.1 and max(ws)-min(ws)<1 and drift<1 and abs(res['offWidth']-960)<1
+res['pass']=res['fullscreenOk'] and cls.count('isa-framex-btn')==1 and w0>960*1.1 and max(ws)-min(ws)<1 and drift<1 and abs(res['offWidth']-960)<1
 print(json.dumps(res,indent=1))
 sys.exit(0 if res['pass'] else 1)

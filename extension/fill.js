@@ -169,6 +169,16 @@
     var ref = b.ref && b.ref.isConnected ? centre(b.ref) : [0, 0];
     return [ref[0] + b.c0[0], ref[1] + b.c0[1]];
   }
+  function keepScroll() {
+    if (!original || !original.started || !base || !base.scrolls) return;
+    base.scrolls.forEach(function (x) {
+      if (x[0].scrollTop !== x[1]) x[0].scrollTop = x[1];
+      if (x[0].scrollLeft !== x[2]) x[0].scrollLeft = x[2];
+    });
+  }
+  document.addEventListener('scroll', function (e) {
+    if (e.target !== document && base && base.scrolls && base.scrolls.some(function (x) { return x[0] === e.target; })) keepScroll();
+  }, true);
   function boxSize(b) { return b.ref ? b.ref.clientWidth + 'x' + b.ref.clientHeight : ''; }
 
   // The player area to cover: the video's own box, or a larger box around it (the player) when that
@@ -223,6 +233,14 @@
       ml: cs.marginLeft || '0px', mt: cs.marginTop || '0px',
       mr: cs.marginRight || '0px', mb: cs.marginBottom || '0px', area: playerArea(v) };
     b.ref = b.area.el || v.parentElement;
+    // The player box hides what spills out of it (overflow: hidden), but a box like that can still be scrolled
+    // by script, focus or scrollIntoView. With the enlarged video spilling out, YouTube's player got scrolled
+    // when leaving full screen and the picture moved up. Remember where each box was scrolled to, and keep it there.
+    b.scrolls = [];
+    for (var se = v.parentElement; se; se = se.parentElement) {
+      b.scrolls.push([se, se.scrollTop, se.scrollLeft]);
+      if (se === b.area.el || !b.area.el || b.scrolls.length > 12) break;
+    }
     if (b.ref) { var rc = centre(b.ref); b.c0 = [b.c0[0] - rc[0], b.c0[1] - rc[1]]; }
     b.box = boxSize(b);
     geom = { pw: pw, ph: ph, dr: dr, vr: vr, area: b.area };
@@ -255,6 +273,7 @@
     if (key === lastKey && original && original.el === video && video.style.getPropertyValue('width') === original.width) return;
 
     // Same layout as before: keep our current size and glide to the new one. New layout: measure afresh.
+    keepScroll();
     var fresh = !(base && base.el === video && base.lk === lk && original && original.el === video && boxSize(base) === base.box);
     if (fresh) { base = measureBase(video, cr, lk); if (!base) return; }
     var b = base, area = b.area;

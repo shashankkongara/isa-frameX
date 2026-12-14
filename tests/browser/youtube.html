@@ -7,6 +7,7 @@ video{position:absolute}
 .ytp-right-controls{float:right;height:48px;display:flex}
 .ytp-button{width:48px;height:48px;border:0;background:none;padding:0 2px;color:#fff;cursor:pointer}
 .ytp-button svg{width:100%;height:100%}
+#movie_player:fullscreen{width:100%;height:100%;margin:0}
 #elsewhere{margin:40px;width:300px;height:80px;background:#333}
 </style></head><body>
 <div id="movie_player"><div class="html5-video-container"><video class="video-stream html5-main-video" src="/clip.mp4" muted loop autoplay playsinline></video></div>
@@ -17,7 +18,10 @@ video{position:absolute}
 // whenever it lays itself out: on mouse moves over the page, clicks, and every so often.
 const v=document.querySelector('video'),p=document.getElementById('movie_player');
 window.__ytWrites=0;
-function layout(){window.__ytWrites++;v.style.width=p.clientWidth+'px';v.style.height=p.clientHeight+'px';v.style.left='0px';v.style.top='0px';}
+function layout(){window.__ytWrites++;const W=p.clientWidth,H=p.clientHeight,vw=Math.min(W,H*16/9),vh=vw*9/16;
+ v.style.width=vw+'px';v.style.height=vh+'px';v.style.left=(W-vw)/2+'px';v.style.top=(H-vh)/2+'px';}
+// YouTube lays the player out again a little after full screen changes (later than ISA FrameX's first look).
+document.addEventListener('fullscreenchange',()=>{setTimeout(layout,60);setTimeout(layout,300);});
 layout();
 document.addEventListener('mouseover',layout,true);
 document.addEventListener('click',layout,true);
