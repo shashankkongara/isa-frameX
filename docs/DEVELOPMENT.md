@@ -195,6 +195,17 @@ heard them, which replace the browser's guess in the chat). Other providers get 
 sample, so the odd byte is carried over. Send only the words to the speech model: an instruction in the text
 is read aloud. Measured with a real key: first sound in under a second, a spoken question answered in 2 to 4 s.
 
+In voice mode nothing is typed into the chat bar: the bar and the chips fold away, the words show under the orb
+(`.vcap`) and rise into it when they are sent (`caption('', true)`). Voice mode hands over after one second of
+quiet, dictation after 1.6 s (`quiet` in `speech.listen`, measured from the recording's loudness).
+
+- Bars that are part of the picture (`sampleBars`, `captureBars` in `fill.js`): the player button zooms until
+  the picture itself, not its frame, reaches every edge. Readable video is sampled from the frame, also while
+  paused. Protected video reads as black, so it is measured from a picture of the tab (`{isa:'shot'}`), the
+  middle 40% of the width, row by row: two frames with matching bars must agree, or four frames must agree on
+  the upper bar when subtitles or controls sit in the lower one. The fill zoom is worked out once per layout,
+  but moves on once when the bars are found after the button was pressed (`mk` in `apply`). A frame whose two
+  bars differ is skipped, never counted as "no bars". Test: `node tests/browser/bars.js` (needs `bars.mp4`).
 - The fill engine in full screen: the box to cover is the full screen element. YouTube wraps its player in
   boxes of the same size, and those keep their window size while the player is full screen; measuring against
   one left the picture at its window size. `tests/browser/fullscreen.js` wraps the test player the same way.

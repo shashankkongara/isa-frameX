@@ -8,7 +8,8 @@
 
   // Records the microphone next to the recognition, for a second, better transcription and a real loudness
   // for the orb. Resolves to { level(cb), stop() -> base64 WAV (16 kHz mono) or '' } or null.
-  function recorder(onLevel, onQuiet) {
+  function recorder(onLevel, onQuiet, quiet) {
+    quiet = (quiet || 2000) / 1000;
     var md = root.navigator && root.navigator.mediaDevices, AC = root.AudioContext || root.webkitAudioContext;
     if (!md || !md.getUserMedia || !AC) return Promise.resolve(null);
     return md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function (stream) {
@@ -21,8 +22,8 @@
         var rms = Math.sqrt(sum / d.length);
         if (total < cap) { chunks.push(new Float32Array(d)); total += d.length; }
         if (onLevel) onLevel(Math.min(1, rms * 9));
-        // Speech, then two seconds of quiet: the person has finished.
-        if (rms > 0.018) { spoke++; quietFor = 0; } else if (spoke > 3) { quietFor += d.length / ac.sampleRate; if (quietFor > 2 && onQuiet) { onQuiet(); onQuiet = null; } }
+        // Speech, then a short quiet: the person has finished.
+        if (rms > 0.018) { spoke++; quietFor = 0; } else if (spoke > 3) { quietFor += d.length / ac.sampleRate; if (quietFor > quiet && onQuiet) { onQuiet(); onQuiet = null; } }
       };
       src.connect(node); node.connect(mute); mute.connect(ac.destination);
       return {
@@ -60,7 +61,7 @@
   function listen(o) {
     var R = Recognition(); if (!R) return null;
     var rec = new R(), heard = '', interim = '', over = false, timer = 0, why = 'done', tape = null;
-    if (o.record) recorder(o.onLevel, function () { end('done'); }).then(function (t) { if (over) { if (t) t.stop(); } else tape = t; });
+    if (o.record) recorder(o.onLevel, function () { end('done'); }, o.quiet).then(function (t) { if (over) { if (t) t.stop(); } else tape = t; });
     rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
     try { rec.lang = o.lang || root.navigator.language || 'en-US'; } catch (e) { /* default language */ }
     function text() { return (heard + ' ' + interim).replace(/\s+/g, ' ').trim(); }
@@ -71,7 +72,7 @@
       o.onEnd(reason === 'done' ? text() : '', reason, reason === 'done' ? audio : '');
     }
     // Speech ends after a pause: each new word pushes the end back.
-    function arm() { clearTimeout(timer); timer = setTimeout(function () { end('done'); }, o.quiet || 2500); }
+    function arm() { clearTimeout(timer); timer = setTimeout(function () { end('done'); }, o.record && tape ? (o.quiet || 2000) + 1200 : Math.max(1500, o.quiet || 2500)); }
     rec.onresult = function (e) {
       interim = '';
       for (var i = e.resultIndex; i < e.results.length; i++) {

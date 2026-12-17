@@ -111,6 +111,8 @@
     if (ui.orb) orb.classList.add('gl');
     ow.appendChild(orb);
     ui.vlabel = h('div', 'vlabel'); ui.vlabel.setAttribute('aria-live', 'polite'); ow.appendChild(ui.vlabel);
+    // Voice mode: what you say shows under the orb while you say it, then rises into the orb as it is sent.
+    ui.vcap = h('div', 'vcap'); ow.appendChild(ui.vcap);
     ow.appendChild(h('div', 'hello', 'Ask about what you\'re watching'));
     if (ISA.speech.canListen()) ow.appendChild(h('div', 'hint', 'Tap the orb to talk'));
     panel.appendChild(ow);
@@ -501,7 +503,19 @@
     ui.panel.classList.toggle('voice', on);
     ui.orbEl.setAttribute('aria-pressed', on ? 'true' : 'false');
     if (on) { show('chat'); if (busy) voiceLabel('Thinking'); else startListening(true); }
-    else { if (hearing) hearing.cancel(); hush(); voiceLabel(''); }
+    else { if (hearing) hearing.cancel(); hush(); voiceLabel(''); caption(''); }
+  }
+  var capTimer = 0;
+  function caption(t, sent) {
+    if (!ui.vcap) return;
+    clearTimeout(capTimer);
+    if (sent) {
+      if (!ui.vcap.textContent) return;
+      ui.vcap.classList.add('sent'); if (ui.orb) ui.orb.pulse();
+      capTimer = setTimeout(function () { ui.vcap.textContent = ''; ui.vcap.classList.remove('sent'); }, 520);
+      return;
+    }
+    ui.vcap.classList.remove('sent'); ui.vcap.textContent = t;
   }
   function voiceLabel(t) { if (ui.vlabel) ui.vlabel.textContent = t; }
   function startListening(conversation) {
@@ -510,25 +524,29 @@
     var typed = conversation ? '' : ui.input.value;
     duck(true); orbState('hear'); if (conversation) voiceLabel('Listening');
     if (ui.mic && !conversation) { ui.mic.classList.add('on'); ui.mic.setAttribute('aria-pressed', 'true'); }
-    ui.input.placeholder = 'Listening';
+    if (!conversation) ui.input.placeholder = 'Listening';
+    caption('');
     // With a Gemini key the recording is written out a second time by the model, which hears names and
     // accents far better than the browser does; the browser's words are what shows while speaking.
     var better = !!(settings && settings.keys && settings.keys.gemini);
     hearing = ISA.speech.listen({
       record: better,
-      onText: function (t) { ui.input.value = t; if (ui.orb) ui.orb.pulse(); },
+      // Voice mode hands over after a second of quiet; dictation waits a little longer for the next thought.
+      quiet: conversation ? 1000 : 1600,
+      onText: function (t) { if (conversation) caption(t); else ui.input.value = t; if (ui.orb) ui.orb.pulse(); },
       onLevel: function (v) { if (ui.orb) ui.orb.level(v); },
       onEnd: function (t, why, audio) {
         hearing = null; duck(false); orbState(''); if (ui.orb) ui.orb.level(0);
         if (ui.mic) { ui.mic.classList.remove('on'); ui.mic.setAttribute('aria-pressed', 'false'); }
         ui.input.placeholder = 'Ask Isa';
-        var quit = function (say) { ui.input.value = typed; if (conversation && voiceMode) setVoice(false); if (say) notice(say); };
+        var quit = function (say) { caption(''); ui.input.value = typed; if (conversation && voiceMode) setVoice(false); if (say) notice(say); };
         if (why === 'denied') return quit('Allow the microphone for this site to talk to Isa.');
         if (why === 'failed' && !audio) return quit('The microphone is not available here.');
         // Cancelled, or nothing was said: voice mode ends quietly rather than listening forever.
         if (why === 'cancelled' || (!t && !audio)) return quit('');
-        ui.input.value = '';
-        if (conversation && !voiceMode) return;                   // voice mode was switched off meanwhile
+        if (!conversation) ui.input.value = '';
+        if (conversation && !voiceMode) return caption('');
+        if (conversation) { if (!ui.vcap.textContent) caption('…'); caption('', true); voiceLabel('Thinking'); }
         // Short commands ("pause") are done at once from the browser's words. Anything else goes with the
         // recording, so the model that answers also hears exactly what was said.
         if (t && ISA.commands.parse(t)) return ask(t, conversation);

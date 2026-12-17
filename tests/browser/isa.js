@@ -365,7 +365,15 @@ const CAPTIONS = JSON.stringify({ events: [
     await orb3.click({ force: true });
     await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('voice'));
     assert.strictEqual(await pg3.locator('#isa-ask-host .vlabel').textContent(), 'Listening'); assert.strictEqual(await orb3.getAttribute('aria-pressed'), 'true');
+    // What is said shows under the orb, never in the chat bar, which folds away while voice mode is on.
+    await inExt("__hear('Catch me')");
+    assert.strictEqual(await pg3.locator('#isa-ask-host .vcap').textContent(), 'Catch me'); assert.strictEqual(await pg3.locator('#isa-q').inputValue(), '');
+    await pg3.waitForTimeout(600);
+    if (process.env.SHOTS) await pg3.screenshot({ path: path.join(process.env.SHOTS, 'isa-5-voice.png') });
+    assert(await root3(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.bar').getBoundingClientRect().height) < 2, 'the chat bar is folded away in voice mode');
     await inExt("__hear('Catch me up', true)");
+    await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.vcap').classList.contains('sent'), null, { timeout: 6000 });
+    assert.strictEqual(await pg3.locator('#isa-q').inputValue(), '');
     await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.vlabel').textContent === 'Speaking', null, { timeout: 12000 });
     await pg3.waitForTimeout(400);
     let played = await inExt('__played');

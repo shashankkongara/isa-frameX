@@ -124,7 +124,7 @@
   // (Netflix and the like) read as unreadable or fully black, and use the chosen picture shape.
   var canvas = null;
   function sampleBars(v) {
-    if (!v.videoWidth || v.paused || v.readyState < 2) return;
+    if (!v.videoWidth || v.readyState < 2) return;
     var src = v.currentSrc || v.src || '';
     if (!measured || measured.src !== src) measured = { src: src, ratio: null, samples: 0, minBar: 1 };
     if (measured.samples >= 12) return;
@@ -146,9 +146,14 @@
       }
       return sum / W < 18 && max < 45;
     }
+    measured.read = true;
     var top = 0; while (top < H && rowDark(top)) top++;
     if (top >= H) return; // fully black frame (fade or protected): tells us nothing
     var bottom = 0; while (bottom < H && rowDark(H - 1 - bottom)) bottom++;
+    // Real bars are the same size above and below. A frame where they differ a lot is a dark scene on one side,
+    // or words or a logo sitting in one bar: it says nothing, so it is skipped rather than counted as "no bars".
+    if (Math.max(top, bottom) > H * 0.03 && Math.abs(top - bottom) > Math.max(3, H * 0.02) && Math.min(top, bottom) > 0) return;
+    if (top > H * 0.03 && bottom === 0) return;
     // The smaller side, so a dark scene can't over-crop; +1 row covers the soft edge of the bar.
     var bar = Math.min(top, bottom) > 0 ? (Math.min(top, bottom) + 1) / H : 0;
     measured.samples++;
@@ -160,6 +165,83 @@
   // True once at least one real (not fully black) frame of this video has been measured.
   function readable(src) {
     return !!(measured && measured.src === src && measured.samples > 0 && measured.samples < 99);
+  }
+
+  // Protected video (Netflix) reads as black, so its bars are measured from a picture of the tab instead: the
+  // middle of the picture, row by row. Only frames whose two bars match count, and two frames must agree, so the
+  // site's controls, subtitles in a bar or a dark scene can't decide it. Asked for only while the player
+  // button's fill is on and the frames can't be read.
+  var capBusy = false;
+  function captureBars(v) {
+    var src = v.currentSrc || v.src || '';
+    if (capBusy || !measured || measured.src !== src || measured.cap || readable(src) || measured.read && measured.samples > 0) return;
+    measured.capTries = (measured.capTries || 0) + 1;
+    if (measured.capTries > 20 || document.hidden) return;
+    var r = v.getBoundingClientRect(), vr = v.videoWidth / v.videoHeight, fit = getComputedStyle(v).objectFit;
+    var pw = r.width, ph = r.height;
+    if (fit !== 'fill' && fit !== 'cover') { if (pw / ph > vr) pw = ph * vr; else ph = pw / vr; }
+    var px0 = r.left + (r.width - pw) / 2, py0 = r.top + (r.height - ph) / 2;
+    var x0 = Math.max(0, px0), x1 = Math.min(innerWidth, px0 + pw), y0 = Math.max(0, py0), y1 = Math.min(innerHeight, py0 + ph);
+    if (x1 - x0 < 100 || y1 - y0 < 100) return;
+    var m = measured;
+    capBusy = true;
+    var done = function () { capBusy = false; };
+    var got = function (res) {
+      if (!res || !res.url || measured !== m) return done();
+      var img = new Image();
+      img.onerror = done;
+      img.onload = function () {
+        done();
+        var kx = img.naturalWidth / innerWidth, ky = img.naturalHeight / innerHeight;
+        var W = 64, H = Math.max(2, Math.min(Math.round(y1 - y0), 720)), data;
+        var c = document.createElement('canvas'); c.width = W; c.height = H;
+        try {
+          var ctx = c.getContext('2d', { willReadFrequently: true });
+          // The middle 40% of the width: clear of the corner buttons and of our own.
+          var sx = x0 + (x1 - x0) * 0.3, sw = (x1 - x0) * 0.4;
+          ctx.drawImage(img, sx * kx, y0 * ky, sw * kx, (y1 - y0) * ky, 0, 0, W, H);
+          data = ctx.getImageData(0, 0, W, H).data;
+        } catch (e) { return; }
+        function dark(y) {
+          var sum = 0, max = 0;
+          for (var x = 0; x < W; x++) {
+            var i = (y * W + x) * 4, l = (data[i] * 3 + data[i + 1] * 6 + data[i + 2]) / 10;
+            sum += l; if (l > max) max = l;
+          }
+          return sum / W < 20 && max < 50;
+        }
+        var t = 0; while (t < H && dark(t)) t++;
+        if (t >= H) return;                       // a black frame
+        var b = 0; while (b < H && dark(H - 1 - b)) b++;
+        // Part of the picture is outside the window while zoomed: count what is cut off as bar only when the
+        // bar is still seen to continue inside.
+        var offT = (y0 - py0) / ph, offB = (py0 + ph - y1) / ph, vis = (y1 - y0) / ph;
+        if ((offT > 0.01 && t === 0) || (offB > 0.01 && b === 0)) return;   // can't tell from here
+        var top = t ? offT + t / H * vis : 0, bottom = b ? offB + b / H * vis : 0;
+        var hits = m.capHits = m.capHits || [], bar;
+        if (Math.abs(top - bottom) > 0.02) {
+          // Subtitles or the site's controls sit in the lower bar: the upper bar alone decides, but only after
+          // four frames agree on it.
+          if (!(top > 0.03 && bottom < top)) return;
+          var tops = m.capTops = m.capTops || [];
+          tops.push(top);
+          if (tops.filter(function (h) { return Math.abs(h - top) < 0.008; }).length < 4) return;
+          hits.push(top);
+        }
+        bar = hits.length && Math.abs(top - bottom) > 0.02 ? top : Math.min(top, bottom);
+        var agree = hits.some(function (h) { return Math.abs(h - bar) < 0.012; });
+        hits.push(bar);
+        if (!agree) return;
+        m.cap = true; m.samples = 99; m.minBar = bar;
+        m.ratio = bar > 0.03 ? vr / (1 - 2 * (bar + 0.002)) : null;
+        lastKey = ''; schedule();
+      };
+      img.src = res.url;
+    };
+    try {
+      var p = api.runtime.sendMessage({ isa: 'shot' }, function (res) { void api.runtime.lastError; if (!p || !p.then) got(res); });
+      if (p && p.then) p.then(got, done);
+    } catch (e) { done(); }
   }
 
   // ---------- geometry ----------
@@ -308,7 +390,10 @@
     var lk = layoutKey(video);
     // The player button's zoom is worked out once and then stays put until the layout changes (window size,
     // full screen, player size): later frame samples must not keep nudging it.
-    var key = [state.mode, state.zoom, state.shape, state.mode === 'fill' ? '' : cr.toFixed(4), lk].join('|');
+    // ...except once: when the picture's own bars are found after the button was pressed (it was paused on a dark
+    // frame, or the video is protected and is measured from the tab), the zoom moves on to the real edges.
+    var mk = measured && measured.ratio && measured.src === src ? measured.ratio.toFixed(2) : '';
+    var key = [state.mode, state.zoom, state.shape, state.mode === 'fill' ? mk : cr.toFixed(4), lk].join('|');
     if (key === lastKey && original && original.el === video && video.style.getPropertyValue('width') === original.width) return;
 
     // Same layout as before: keep our current size and glide to the new one. New layout: measure afresh.
@@ -327,7 +412,7 @@
       // (or a different resolution) in the same player.
       var view = [innerWidth, innerHeight, !!(document.fullscreenElement || document.webkitFullscreenElement),
         Math.round(area.w) + 'x' + Math.round(area.h)].join('|');
-      if (!fillLock || fillLock.view !== view) fillLock = { view: view, s: fillZoom(geom, src) };
+      if (!fillLock || fillLock.view !== view || (mk && mk !== fillLock.mk)) fillLock = { view: view, mk: mk, s: fillZoom(geom, src) };
       s = fillLock.s;
     } else s = state.mode === 'zoom' ? Math.max(1, state.zoom) : zoomFor(cr);
     if (!isFinite(s) || s > 4) { info = 'skipped'; lastKey = key; return; }
@@ -441,7 +526,7 @@
     var z = zoomFor(cr, g);
     // Not on YouTube: its video is readable, it just hasn't been sampled yet right after a new video starts,
     // and guessing 2.39 there made the zoom jump up when the next video began.
-    if (z < 1.01 && !readable(src) && SITE !== 'youtube') z = zoomFor(2.39, g);
+    if (z < 1.01 && !readable(src) && SITE !== 'youtube' && !(measured && measured.cap && measured.src === src)) z = zoomFor(2.39, g);
     return z;
   }
   function zoomNow(g) {
@@ -877,7 +962,10 @@
   });
   setInterval(function () {
     if (!state.fill) return;
-    if (video && !video.paused) sampleBars(video);
+    if (video && !video.paused) {
+      sampleBars(video);
+      if (state.mode === 'fill' && !video.seeking) captureBars(video);
+    }
     schedule(); // cheap when nothing changed
   }, 1000);
 

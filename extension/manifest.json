@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ISA FrameX Beta",
-  "version": "1.9",
+  "version": "1.10",
   "description": "Beta: ISA FrameX with Isa, an assistant for what you are watching on YouTube and Netflix.",
   "icons": {
     "48": "icons/icon48.png",
