@@ -515,6 +515,7 @@
   api.runtime.onMessage.addListener(function (msg, sender, respond) {
     var v = pickVideo();
     if (!msg || !v) return; // frames without a video stay quiet
+    if (msg.isaPanel || msg.isa) return; // Isa's own messages are answered by its panel
     if (msg.cmd === 'set') {
       var c = msg.changes || {};
       // Switching on always starts at 16:9.

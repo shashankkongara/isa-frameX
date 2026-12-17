@@ -177,8 +177,21 @@ More traps:
 - To test code in the extension's own script world (stand-ins for speech recognition), find the isolated
   context over CDP (`Runtime.executionContextCreated`, `auxData.type === 'isolated'`) and evaluate there.
 
-Not built: a switch in the popup to hide Isa (the popup layout is fixed; needs a preview first), and
-suggestions that appear over the video by themselves.
+Popup: an Isa bar above the two columns (`popup.html`, `popup.js`). A question typed there is sent to the tab
+(`{isaPanel:'ask'}`), which opens the panel and asks; the popup closes. "In player" is `isaSettings.button`.
+`fill.js` ignores `isa` and `isaPanel` messages, otherwise it would answer them with its own state first.
+
+Voice: next to the browser's recognition the microphone is recorded (16 kHz mono WAV) and, with a Gemini key,
+written out again by the model (`providers.transcribe`, with the video's title as a hint). Those words are
+used; the browser's are what shows while speaking and the fallback after four seconds.
+
+- The fill engine in full screen: the box to cover is the full screen element. YouTube wraps its player in
+  boxes of the same size, and those keep their window size while the player is full screen; measuring against
+  one left the picture at its window size. `tests/browser/fullscreen.js` wraps the test player the same way.
+- A closing panel must keep `visibility` until its fade has finished (`visibility 0s linear .38s`).
+- A click on the video with the panel open closes the panel and is not passed on to the player.
+
+Not built: suggestions that appear over the video by themselves.
 
 ## Testing
 - **Unit**: `bash tests/run.sh` (stream trimming, Dolby Vision details, zoom, keys, defaults, auto fill).

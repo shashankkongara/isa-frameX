@@ -142,4 +142,36 @@ $('quality').addEventListener('change', async (e) => {
   tabId = tab ? tab.id : null;
   await refresh();
   setInterval(refresh, 1000);
+  await isaRefresh();
+  if (isa.tab) isa.q.focus();
 })();
+
+// ---------- Isa bar ----------
+// Asking from the popup opens Isa on the tab with the question, and the popup gets out of the way.
+const isa = { form: $('isa'), q: $('isaQ'), send: $('isaSend'), orb: $('isaOrb'), show: $('isaShow'), model: $('isaModel'), ready: false, tab: false };
+const toTab = (msg) => send(msg);
+async function isaRefresh() {
+  let st = null, state = null;
+  try { st = await api.runtime.sendMessage({ isa: 'settings' }); } catch (e) { st = null; }
+  if (tabId != null) state = await toTab({ isaPanel: 'state' });
+  isa.tab = !!(state && state.ok); isa.ready = !!(st && st.ready);
+  isa.form.classList.toggle('off', !isa.tab);
+  isa.q.disabled = !isa.tab; isa.orb.disabled = !isa.tab;
+  isa.q.placeholder = !isa.tab ? 'Open a video on YouTube or Netflix to ask Isa' : isa.ready ? 'Ask Isa about this video' : 'Add a key to start';
+  isa.model.textContent = isa.tab && isa.ready && st ? st.modelName : '';
+  if (st) isa.show.checked = st.button !== false;
+  isaButtons();
+}
+function isaButtons() { isa.send.disabled = !isa.tab || (isa.ready && !isa.q.value.trim()); }
+isa.q.addEventListener('input', isaButtons);
+isa.form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!isa.tab) return;
+  const text = isa.q.value.trim();
+  if (!isa.ready) await toTab({ isaPanel: 'settings' });
+  else if (text) await toTab({ isaPanel: 'ask', text });
+  else return;
+  window.close();
+});
+isa.orb.addEventListener('click', async () => { if (!isa.tab) return; await toTab({ isaPanel: isa.ready ? 'open' : 'settings' }); window.close(); });
+isa.show.addEventListener('change', async () => { try { await api.runtime.sendMessage({ isa: 'set', patch: { button: isa.show.checked } }); } catch (e) { /* worker asleep */ } });

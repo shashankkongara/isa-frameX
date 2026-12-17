@@ -801,6 +801,8 @@
     // The ISA FrameX button already matches the site's own buttons, so the Isa button copies it and sits
     // just before it. Where FrameX has no button (no video, or the control bar is hidden), neither has Isa.
     var fx = document.querySelector('.isa-framex-btn:not(.isa-framex-float)');
+    // Switched off in the popup: no button in the player (the popup and the shortcut still open Isa).
+    if (!showButton) { [btn, holder, gapEl].forEach(function (n) { if (n && n.parentNode) n.parentNode.removeChild(n); }); return; }
     if (!fx || !fx.isConnected || !fx.parentNode) return;
     addPageStyle();
     if (!btn) btn = makeButton();
@@ -835,7 +837,22 @@
     if (gapEl && (gapEl.parentNode !== parent || gapEl.nextSibling !== before)) parent.insertBefore(gapEl, before);
     if (node.parentNode !== parent || node.nextSibling !== next) parent.insertBefore(node, next);
   }
+  var showButton = true;
+  function readButtonSetting() { send({ isa: 'settings' }).then(function (s) { if (s) { showButton = s.button !== false; placeButton(); } }); }
+  try { api.storage.onChanged.addListener(function (ch) { if (ch.isaSettings) readButtonSetting(); }); } catch (e) { /* no storage events */ }
+  // The popup's Isa bar: open the panel, ask a question, or open the settings on this tab.
+  try {
+    api.runtime.onMessage.addListener(function (msg, sender, respond) {
+      if (!msg || !msg.isaPanel || window.top !== window) return;
+      if (msg.isaPanel === 'state') { respond({ ok: true, video: !!mainVideo(), open: isOpen }); return; }
+      setOpen(true);
+      if (msg.isaPanel === 'settings') show('settings');
+      else if (msg.isaPanel === 'ask' && msg.text) { show('chat'); ask(String(msg.text).slice(0, 2000)); }
+      respond({ ok: true });
+    });
+  } catch (e) { /* no messaging */ }
   function start() {
+    readButtonSetting();
     setInterval(placeButton, 1000);
     if (window.MutationObserver) {
       var placing = false;

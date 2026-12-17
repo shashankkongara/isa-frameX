@@ -11,6 +11,15 @@
     <div id="live" class="live"><i></i><span>No video</span></div>
   </header>
 
+  <!-- Isa: ask about the video from here -->
+  <form class="isa" id="isa" autocomplete="off">
+    <button type="button" class="isa-orb" id="isaOrb" aria-label="Open Isa"><i></i></button>
+    <input type="text" id="isaQ" placeholder="Ask Isa about this video" maxlength="2000" aria-label="Ask Isa">
+    <span class="isa-model" id="isaModel"></span>
+    <button type="submit" class="isa-send" id="isaSend" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    <label class="isa-show" title="Show the Isa button in the player"><span>In player</span><span class="switch"><input type="checkbox" id="isaShow" checked><span></span></span></label>
+  </form>
+
   <main>
     <!-- left: what is playing -->
     <div class="col">
@@ -69,7 +78,7 @@
     </div>
   </main>
 
-  <footer><kbd>⌥</kbd><kbd>⇧</kbd><kbd>B</kbd> fill on/off · <kbd>+</kbd><kbd>−</kbd> zoom</footer>
+  <footer><kbd>⌥</kbd><kbd>⇧</kbd><kbd>B</kbd> fill on/off · <kbd>+</kbd><kbd>−</kbd> zoom · <kbd>⌥</kbd><kbd>⇧</kbd><kbd>I</kbd> Isa</footer>
   <script src="popup.js"></script>
 </body>
 </html>

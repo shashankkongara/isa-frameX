@@ -4,7 +4,7 @@
   'use strict';
   var api = root.browser || root.chrome, ISA = root.ISA;
   var DEFAULTS = { provider: 'gemini', models: { gemini: 'gemini-3.8-flash', ollama: '', anthropic: 'claude-opus-5-5', openai: 'gpt-6.2-sol' },
-    keys: {}, bases: {}, search: true, inspector: false, voice: true };
+    keys: {}, bases: {}, search: true, inspector: false, voice: true, button: true };
 
   function load() {
     return new Promise(function (resolve) {
@@ -18,7 +18,7 @@
     s = s || {};
     return { provider: ISA.providers.PROVIDERS[s.provider] ? s.provider : DEFAULTS.provider,
       models: Object.assign({}, DEFAULTS.models, s.models), keys: Object.assign({}, s.keys), bases: Object.assign({}, s.bases),
-      search: s.search !== false, inspector: !!s.inspector, voice: s.voice !== false };
+      search: s.search !== false, inspector: !!s.inspector, voice: s.voice !== false, button: s.button !== false };
   }
   function save(s) { try { api.storage.local.set({ isaSettings: s }); } catch (e) { /* storage unavailable */ } }
 
@@ -29,7 +29,7 @@
     Object.keys(ISA.providers.PROVIDERS).forEach(function (p) { keys[p] = mask(s.keys[p]); });
     var list = {};
     Object.keys(ISA.providers.PROVIDERS).forEach(function (p) { list[p] = { name: ISA.providers.PROVIDERS[p].name, needsKey: ISA.providers.PROVIDERS[p].needsKey, models: ISA.providers.PROVIDERS[p].models }; });
-    return { provider: s.provider, models: s.models, keys: keys, search: s.search, inspector: s.inspector, voice: s.voice, providers: list,
+    return { provider: s.provider, models: s.models, keys: keys, search: s.search, inspector: s.inspector, voice: s.voice, button: s.button, providers: list,
       modelName: ISA.providers.displayName(s.models[s.provider]), breakModes: ISA.brain.BREAK_MODES,
       ready: !ISA.providers.PROVIDERS[s.provider].needsKey || !!s.keys[s.provider] };
   }
@@ -46,6 +46,7 @@
         if (c.search != null) s.search = !!c.search;
         if (c.inspector != null) s.inspector = !!c.inspector;
         if (c.voice != null) s.voice = !!c.voice;
+        if (c.button != null) s.button = !!c.button;
         // Test hook: point a provider at another address (the stub server). Only local addresses are taken.
         if (c.base != null) { if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(c.base)) s.bases[s.provider] = c.base; else delete s.bases[s.provider]; }
         save(s);
