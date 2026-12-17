@@ -253,6 +253,54 @@ const CAPTIONS = JSON.stringify({ events: [
     step('unreadable video: picture taken from the tab (' + d2[0] + 'x' + d2[1] + '), Isa hidden while it was taken');
     await pg2.close(); await pg.bringToFront();
 
+    // --- voice: a spoken question is typed out as it is heard, sent after a pause, and answered aloud
+    const pg3 = await ctx.newPage();
+    const cdp = await ctx.newCDPSession(pg3), worlds = [];
+    cdp.on('Runtime.executionContextCreated', (e) => worlds.push(e.context)); await cdp.send('Runtime.enable');
+    await pg3.goto('https://www.youtube.com/watch?v=voice'); await pg3.bringToFront();
+    await pg3.waitForFunction("document.querySelector('video').readyState>=2"); await pg3.waitForSelector('.isa-ask-btn');
+    const world = worlds.filter((w) => w.auxData && w.auxData.type === 'isolated' && /ISA FrameX/.test(w.name)).pop();
+    assert(world, 'found the extension\'s own script world');
+    const inExt = (expression) => cdp.send('Runtime.evaluate', { expression, contextId: world.id, returnByValue: true, awaitPromise: true }).then((r) => { if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails)); return r.result.value; });
+    // A stand-in for the browser's speech recognition and audio output, inside the extension's world.
+    await inExt(`(() => {
+      globalThis.__rec = null; globalThis.__played = [];
+      const Fake = function () { globalThis.__rec = this; this.start = () => { this.started = true; }; this.abort = () => { this.aborted = true; }; };
+      ['SpeechRecognition', 'webkitSpeechRecognition'].forEach((n) => Object.defineProperty(globalThis, n, { value: Fake, configurable: true, writable: true }));
+      globalThis.__hear = (text, final) => globalThis.__rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: !!final })] });
+      const real = ISA.speech.playPcm;
+      ISA.speech.playPcm = (d, rate, lvl) => { const p = real(d, rate, lvl); globalThis.__played.push({ bytes: d.length, rate, ok: !!p }); return p; };
+    })()`);
+    await setup({ provider: 'gemini', keys: { gemini: 'k-test' }, bases: { gemini: stub.url }, models: { gemini: 'gemini-3.8-flash' } });
+    await pg3.evaluate("document.querySelector('video').muted=false; document.querySelector('video').volume=0.8");
+    await pg3.click('.isa-ask-btn'); await pg3.waitForSelector('#isa-ask-host .panel.open');
+    const mic = pg3.locator('#isa-ask-host button[aria-label="Speak"]');
+    await mic.click();
+    assert.strictEqual(await mic.getAttribute('aria-pressed'), 'true'); assert.strictEqual(await pg3.locator('#isa-q').getAttribute('placeholder'), 'Listening');
+    assert(await pg3.evaluate("document.querySelector('video').volume") < 0.2, 'the video goes quiet while Isa listens');
+    await inExt("__hear('catch me')"); assert.strictEqual(await pg3.locator('#isa-q').inputValue(), 'catch me');
+    before = stub.log.length;
+    await inExt("__hear('Catch me up', true)");
+    await pg3.waitForTimeout(1200); assert.strictEqual(stub.log.length, before, 'waits for a pause before sending');
+    await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.foot'), null, { timeout: 8000 });
+    assert.strictEqual(await pg3.locator('#isa-ask-host .q').textContent(), 'Catch me up');
+    await pg3.waitForFunction(() => true); await pg3.waitForTimeout(250);
+    const played = await inExt('__played');
+    assert(played.length === 1 && played[0].ok && played[0].rate === 24000 && played[0].bytes > 20000, 'the answer was spoken with the provider\'s voice: ' + JSON.stringify(played));
+    const tts = stub.log.filter((l) => /:generateContent$/.test(l.url)).pop();
+    assert(tts && /gemini-3.8-flash-tts/.test(tts.url) && /Tide pools form where rock traps the tide\.$/.test(tts.body.contents[0].parts[0].text) && !/\[\d+\]|\{/.test(tts.body.contents[0].parts[0].text));
+    await pg3.waitForFunction("document.querySelector('video').volume > 0.75", null, { timeout: 5000 });
+    step('voice: heard text shown live, sent after a pause, answer spoken, video volume lowered and restored');
+    // A typed question is not read out; a denied microphone says so.
+    await pg3.locator('#isa-q').fill('Catch me up'); await pg3.keyboard.press('Enter');
+    await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.foot').length === 2); await pg3.waitForTimeout(300);
+    assert.strictEqual((await inExt('__played')).length, 1);
+    await mic.click(); await inExt("__rec.onerror({ error: 'not-allowed' }); __rec.onend()");
+    await pg3.waitForFunction(() => /Allow the microphone/.test(document.getElementById('isa-ask-host').shadowRoot.querySelector('.view.on').textContent));
+    assert.strictEqual(await mic.getAttribute('aria-pressed'), 'false');
+    step('typed questions stay silent; a blocked microphone is explained');
+    await pg3.close(); await pg.bringToFront();
+
     // --- full screen: the panel moves into the full screen player and stays usable; Escape closes; fill still works
     await pg.evaluate("document.getElementById('movie_player').requestFullscreen()"); await pg.waitForTimeout(700);
     assert.strictEqual(await pg.evaluate("document.fullscreenElement.contains(document.getElementById('isa-ask-host'))"), true);

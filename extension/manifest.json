@@ -92,6 +92,7 @@
         "isa/commands.js",
         "isa/providers.js",
         "isa/orb.js",
+        "isa/speech.js",
         "isa/panel.css.js",
         "isa/panel.js"
       ],

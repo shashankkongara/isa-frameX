@@ -234,7 +234,24 @@
     return p.models;
   }
 
-  var api = { PROVIDERS: PROVIDERS, chat: chat, listModels: listModels, displayName: displayName, geminiBody: geminiBody };
+  // A natural voice for an answer, from Gemini's speech model with the same Gemini key.
+  // Resolves to { data (base64, 16-bit mono PCM), rate } or throws.
+  async function speak(o) {
+    var base = String(o.base || PROVIDERS.gemini.base).replace(/\/+$/, ''), f = o.fetch || fetch;
+    var body = { contents: [{ parts: [{ text: 'Say this in a warm, natural, conversational voice: ' + String(o.text).slice(0, 1800) }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: o.voice || 'Aoede' } } } } };
+    var res = await f(base + '/v1beta/models/' + encodeURIComponent(o.model || TTS_MODEL) + ':generateContent',
+      { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': o.key }, body: JSON.stringify(body), signal: o.signal });
+    if (!res.ok) throw explain('gemini', res.status, await res.text());
+    var j = await res.json(), part = null;
+    ((j.candidates || [])[0] && (j.candidates[0].content || {}).parts || []).forEach(function (p) { if (!part && p.inlineData && p.inlineData.data) part = p.inlineData; });
+    if (!part) throw fail('No voice came back.', 0);
+    var m = /rate=(\d+)/.exec(part.mimeType || '');
+    return { data: part.data, rate: m ? Number(m[1]) : 24000 };
+  }
+  var TTS_MODEL = 'gemini-3.8-flash-tts';
+
+  var api = { speak: speak, PROVIDERS: PROVIDERS, chat: chat, listModels: listModels, displayName: displayName, geminiBody: geminiBody };
   if (typeof module !== 'undefined') module.exports = api;
   else { root.ISA = root.ISA || {}; root.ISA.providers = api; }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

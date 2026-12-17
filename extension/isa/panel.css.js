@@ -64,6 +64,8 @@
     '.bar input{flex:1 1 auto;min-width:0;border:0;outline:0;background:transparent;color:#fff;font:inherit;font-size:15px}',
     '.bar input::placeholder{color:#8b93a7}',
     '.send{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#3b82ff,#22d3ee);color:#04101f;flex:none}',
+    '.mic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:#c9d0de;flex:none}.mic:hover{background:rgba(255,255,255,.1);color:#fff}.mic svg{width:19px;height:19px}',
+    '.mic.on{color:#04101f;background:#7cc4ff;animation:micpulse 1.4s ease-in-out infinite}@keyframes micpulse{50%{box-shadow:0 0 0 7px rgba(124,196,255,.22)}}',
     '.send svg{width:18px;height:18px}.send:disabled{opacity:.4;cursor:default}',
     // settings, history, inspector
     '.group{border-radius:16px;background:rgba(255,255,255,.05);display:flex;flex-direction:column;flex:none}',

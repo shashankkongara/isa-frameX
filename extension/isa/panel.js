@@ -101,6 +101,7 @@
 
     var ow = h('div', 'orbwrap'), orb = h('div', 'orb');
     orb.appendChild(h('div', 'rib a')); orb.appendChild(h('div', 'rib b')); orb.appendChild(h('div', 'shine'));
+    orb.addEventListener('click', function () { hush(); });
     try { ui.orb = ISA.orb.mount(orb, 142); } catch (e) { ui.orb = null; }
     if (ui.orb) orb.classList.add('gl');
     ow.appendChild(orb); ow.appendChild(h('div', 'hello', 'Ask about what you\'re watching'));
@@ -116,7 +117,15 @@
     ui.input.setAttribute('aria-label', 'Ask Isa'); ui.input.maxLength = 2000;
     ui.send = h('button', 'send'); ui.send.type = 'button';
     ui.send.addEventListener('click', function () { if (busy) stop(); else submit(); });
-    bar.appendChild(ui.input); bar.appendChild(ui.send);
+    bar.appendChild(ui.input);
+    // The mic is only there when this browser can listen.
+    if (ISA.speech.canListen()) {
+      ui.mic = h('button', 'mic'); ui.mic.type = 'button'; ui.mic.setAttribute('aria-label', 'Speak'); ui.mic.setAttribute('aria-pressed', 'false');
+      ui.mic.appendChild(icon(['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M5.5 11.5a6.5 6.5 0 0 0 13 0', 'M12 18v3']));
+      ui.mic.addEventListener('click', function () { if (hearing) hearing.finish(); else startListening(); });
+      bar.appendChild(ui.mic);
+    }
+    bar.appendChild(ui.send);
     panel.appendChild(bar);
     setSendIcon(false);
 
@@ -167,6 +176,7 @@
     if (on) { mount(); place(); refreshSettings(); checkVideo(); }
     // The orb only draws while the panel is open.
     if (ui.orb) { if (on) ui.orb.start(); else ui.orb.stop(); }
+    if (!on) { if (hearing) hearing.cancel(); hush(); }
     // The class goes on a frame later so the slide-in has a starting point.
     requestAnimationFrame(function () { ui.panel.classList.toggle('open', on); });
     clearInterval(placeTimer);
@@ -249,6 +259,7 @@
     v.appendChild(g);
     var g2 = h('div', 'group');
     if (settings.provider !== 'ollama') g2.appendChild(switchRow('Web search', settings.search, function (on) { patch({ search: on }); }));
+    g2.appendChild(switchRow('Spoken answers', settings.voice, function (on) { patch({ voice: on }); }));
     g2.appendChild(switchRow('Reply inspector', settings.inspector, function (on) { patch({ inspector: on }); }));
     v.appendChild(g2);
     if (ui.modelNote) v.appendChild(h('div', 'note', ui.modelNote));
@@ -387,6 +398,53 @@
     });
   }
 
+  // ---------- voice ----------
+  var hearing = null, talking = null, ducked = null;
+  // The video goes quiet while Isa listens or talks, and comes back after.
+  function duck(on) {
+    var v = mainVideo();
+    if (on) { if (v && !ducked && !v.muted && v.volume > 0.12) { ducked = { v: v, was: v.volume }; try { v.volume = 0.12; } catch (e) { ducked = null; } } }
+    else if (ducked) { try { if (Math.abs(ducked.v.volume - 0.12) < 0.02) ducked.v.volume = ducked.was; } catch (e) { /* video gone */ } ducked = null; }
+  }
+  function startListening() {
+    if (busy || hearing) return;
+    hush(); show('chat');
+    var typed = ui.input.value;
+    duck(true); orbState('hear');
+    ui.mic.classList.add('on'); ui.mic.setAttribute('aria-pressed', 'true'); ui.input.placeholder = 'Listening';
+    hearing = ISA.speech.listen({
+      onText: function (t) { ui.input.value = t; if (ui.orb) ui.orb.pulse(); },
+      onEnd: function (t, why) {
+        hearing = null; duck(false); orbState('');
+        ui.mic.classList.remove('on'); ui.mic.setAttribute('aria-pressed', 'false'); ui.input.placeholder = 'Ask Isa';
+        if (why === 'denied') { ui.input.value = typed; return notice('Allow the microphone for this site to talk to Isa.'); }
+        if (why === 'failed') { ui.input.value = typed; return notice('The microphone is not available here.'); }
+        if (why === 'cancelled' || !t) { ui.input.value = typed; return; }
+        ui.input.value = ''; ask(t, true);
+      }
+    });
+    if (!hearing) { duck(false); orbState(''); ui.mic.classList.remove('on'); }
+  }
+  // A quiet line in the chat that is not part of the conversation.
+  function notice(text) { var n = h('div', 'a'); n.appendChild(h('p', 'err', text)); ui.vChat.appendChild(n); ui.panel.classList.remove('empty'); scrollDown(); }
+  function sayAnswer(text) {
+    text = ISA.speech.plain(text);
+    if (!text) return;
+    var mine = talking = { stop: function () {} }, level = function (v) { if (ui.orb && talking === mine) ui.orb.level(v); };
+    var play = function (p) {
+      if (talking !== mine) { if (p) p.stop(); return; }
+      if (!p) { talking = null; return; }
+      mine.stop = p.stop; duck(true); orbState('speak');
+      p.done.then(function () { if (talking === mine) { talking = null; duck(false); if (!busy) orbState(''); if (ui.orb) ui.orb.level(0); } });
+    };
+    send({ isa: 'tts', text: text }).then(function (a) {
+      if (talking !== mine) return;
+      play((a && a.data && ISA.speech.playPcm(a.data, a.rate, level)) || ISA.speech.sayLocal(text, level));
+    });
+  }
+  // Stops Isa talking.
+  function hush() { if (talking) { var t = talking; talking = null; t.stop(); duck(false); if (ui.orb) ui.orb.level(0); if (!busy) orbState(''); } }
+
   // ---------- seeing the picture ----------
   // Questions that are plainly about what is on screen get the frame with the first request. For the
   // rest, the model asks for it when it needs it (the "look" action).
@@ -513,19 +571,22 @@
     orbState(''); setSendIcon(false);
     renderChips(turn.reply ? turn.reply.follow_ups : []);
     saveChat();
+    // A question asked aloud is answered aloud.
+    if (b.spoken && turn.reply && turn.reply.answer && settings && settings.voice && isOpen) sayAnswer(turn.reply.answer);
   }
   function stop() { if (busy && port) try { port.postMessage({ t: 'stop' }); } catch (e) { /* gone */ } }
   function submit() { var t = ui.input.value.trim(); if (!t || busy) return; ui.input.value = ''; ask(t); }
   function onKey(e) {
-    if (e.key === 'Escape') { if (busy) stop(); else setOpen(false); return; }
+    if (e.key === 'Escape') { if (hearing) hearing.cancel(); else if (talking) hush(); else if (busy) stop(); else setOpen(false); return; }
     if (e.key === 'Enter' && !e.isComposing && e.composedPath()[0] === ui.input) { e.preventDefault(); submit(); }
   }
-  function ask(text) {
+  function ask(text, spoken) {
     if (busy) return;
+    hush();
     show('chat');
     ui.panel.classList.remove('empty');
     addQuestion(text); renderChips([]);
-    var b = busy = { id: 'a' + (++askSeq), q: text, slot: addAnswer() };
+    var b = busy = { id: 'a' + (++askSeq), q: text, slot: addAnswer(), spoken: !!spoken };
     // Short commands are done on the spot, without the model.
     var quick = ISA.commands.parse(text);
     if (quick) {
