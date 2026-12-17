@@ -6,7 +6,7 @@ const { start } = require('./isa-stub.js');
   const stub = await start(0);
   const ask = (provider, extra) => {
     const got = [];
-    return P.chat(Object.assign({ provider, model: 'm-1', key: 'k-test', base: stub.url, system: 'SYS', schema: REPLY_SCHEMA,
+    return P.chat(Object.assign({ onReset: () => { got.length = 0; }, provider, model: 'm-1', key: 'k-test', base: stub.url, system: 'SYS', schema: REPLY_SCHEMA,
       messages: [{ role: 'user', content: 'VIDEO\n\nQUESTION\nCatch me up' }, { role: 'assistant', content: '{}' }, { role: 'user', content: 'x\n\nQUESTION\nCatch me up' }] }, extra), (d) => got.push(d))
       .then((r) => ({ r, got, sent: stub.log[stub.log.length - 1] }));
   };
@@ -27,11 +27,25 @@ const { start } = require('./isa-stub.js');
       assert.strictEqual(sent.headers['x-api-key'], 'k-test'); assert.strictEqual(sent.headers['anthropic-version'], '2023-06-01');
       assert.deepStrictEqual(b.output_config.format, { type: 'json_schema', schema: REPLY_SCHEMA }); assert.strictEqual(b.stream, true); assert.strictEqual(b.system, 'SYS');
       assert(!('temperature' in b) && !('thinking' in b));
+      assert.deepStrictEqual(b.tools, [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }]);
+      assert.deepStrictEqual(r.sources, [{ url: 'https://example.org/tide-pools', title: 'Tide pools' }]); assert(!/Let me check/.test(r.text), 'talk before a search is not part of the reply');
     } else {
       assert.strictEqual(sent.headers.authorization, 'Bearer k-test'); assert.deepStrictEqual(b.text.format.schema, REPLY_SCHEMA); assert.strictEqual(b.text.format.strict, true); assert.strictEqual(b.store, false);
+      assert.deepStrictEqual(b.tools, [{ type: 'web_search' }]); assert.deepStrictEqual(r.sources, [{ url: 'https://example.org/tide-pools', title: 'Tide pools' }]);
     }
     console.log(p + ': streamed ' + got.length + ' pieces, schema sent, reply valid');
   }
+  // A picture goes in each provider's own shape.
+  const pic = { mime: 'image/jpeg', data: 'QUJD' }, withPic = [{ role: 'user', content: 'x\n\nQUESTION\nWho is this?', image: pic }];
+  for (const p of ['gemini', 'ollama', 'anthropic', 'openai']) {
+    const { r, sent } = await ask(p, { messages: withPic }), m = (sent.body.contents || sent.body.messages || sent.body.input).pop();
+    assert(/colour bars/.test(r.text), p + ': the picture arrived');
+    if (p === 'gemini') assert.deepStrictEqual(m.parts[0], { inlineData: { mimeType: 'image/jpeg', data: 'QUJD' } });
+    if (p === 'ollama') assert.deepStrictEqual(m.images, ['QUJD']);
+    if (p === 'anthropic') assert.deepStrictEqual(m.content[0], { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } });
+    if (p === 'openai') assert.deepStrictEqual(m.content[1], { type: 'input_image', image_url: 'data:image/jpeg;base64,QUJD' });
+  }
+  console.log('pictures: sent in each provider\'s own shape');
   // Errors come back as plain sentences.
   await assert.rejects(ask('gemini', { key: 'bad-key' }), /The Gemini key was not accepted/);
   await assert.rejects(P.chat({ provider: 'gemini', model: 'm', system: '', messages: [], schema: {} }), /Add your Gemini key/);

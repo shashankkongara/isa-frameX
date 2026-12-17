@@ -102,9 +102,9 @@
               setTimeout(function () { if (waitingLook && waitingLook.id === id) { waitingLook = null; done(null); } }, 6000);
             });
           },
-          call: function (messages, onDelta) {
+          call: function (messages, onDelta, onReset) {
             return ISA.providers.chat({ provider: s.provider, model: model, key: s.keys[s.provider], base: s.bases[s.provider],
-              system: ISA.brain.SYSTEM, messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: s.search, signal: mine.signal }, onDelta);
+              system: ISA.brain.SYSTEM, messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: s.search, signal: mine.signal, onReset: onReset }, onDelta);
           }
         }, function (type, data) { send({ t: type, id: id, answer: data.answer, error: data.error }); })
           .then(function (result) { if (mine.signal.aborted) return send({ t: 'stopped', id: id }); result.model = ISA.providers.displayName(model); send({ t: 'done', id: id, result: result }); });

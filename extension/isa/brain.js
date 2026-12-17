@@ -20,6 +20,7 @@
     '- You can see the picture. When a picture of the frame on screen is attached, use it. When the question is about what is on screen (who or what is shown, what something looks like, text or signs in the picture, where this is) and no picture is attached, reply with "answer": "" and "actions": [{"type":"look","value":0,"text":""}] and nothing else: the frame will be sent to you at once. Never say you cannot see the video.',
     '- People in the picture: name someone only when their face is clearly visible and the title, channel, captions, text on screen or what you know about this video make it clear who they are. Otherwise describe them in a few words. No guesses about people who are turned away, blurred or far off.',
     '- If you are not sure of a fact about the video or the people in it, say so. Do not guess names.',
+    '- When you can search the web, do it for facts the video itself does not give you (who someone is, what happened later, a product, a place, a claim worth checking) and not for what the transcript already answers.',
     '',
     'How to reply',
     '- Reply with one JSON object and nothing else: {"answer", "moments", "actions", "follow_ups"}.',
@@ -108,7 +109,9 @@
     var looked = !!o.image, failures = 0;
     for (var n = 1; n <= 3; n++) {
       var raw = '';
-      var res = await o.call(messages, function (d) { raw += d; var a = stream.partialAnswer(raw); if (a) emit('delta', { answer: a }); });
+      // A provider that starts its reply over (after a web search, or a refused search) says so.
+      var reset = function () { raw = ''; };
+      var res = await o.call(messages, function (d) { raw += d; var a = stream.partialAnswer(raw); if (a) emit('delta', { answer: a }); }, reset);
       raw = res.text != null ? res.text : raw;
       if (res.sources && res.sources.length) sources = res.sources;
       var breakNow = o.breakMode && (failures === 0 || o.breakMode === 'both');

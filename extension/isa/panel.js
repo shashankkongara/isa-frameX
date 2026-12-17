@@ -241,7 +241,7 @@
     }
     v.appendChild(g);
     var g2 = h('div', 'group');
-    if (settings.provider === 'gemini') g2.appendChild(switchRow('Web search', settings.search, function (on) { patch({ search: on }); }));
+    if (settings.provider !== 'ollama') g2.appendChild(switchRow('Web search', settings.search, function (on) { patch({ search: on }); }));
     g2.appendChild(switchRow('Reply inspector', settings.inspector, function (on) { patch({ inspector: on }); }));
     v.appendChild(g2);
     if (ui.modelNote) v.appendChild(h('div', 'note', ui.modelNote));

@@ -109,11 +109,16 @@
       if (blocked && !text) throw fail('Gemini blocked the question (' + blocked + ').', 0);
       return { text: text, sources: sources, searched: search };
     }
-    var search = !!o.search && !noSearch[model];
+    return withSearch('gemini', model, o, run);
+  }
+
+  // Runs with web search when it is switched on. Some models don't take search and JSON output together:
+  // on a refusal (HTTP 400) the request goes again without search, and that is remembered for the model.
+  async function withSearch(provider, model, o, run) {
+    var id = provider + ':' + model, search = !!o.search && !noSearch[id];
     try { return await run(search); }
     catch (e) {
-      // Some models don't take search and JSON output together: go on without search, and remember.
-      if (search && e && e.status === 400) { noSearch[model] = true; return run(false); }
+      if (search && e && e.status === 400) { noSearch[id] = true; if (o.onReset) o.onReset(); return run(false); }
       throw e;
     }
   }
@@ -131,42 +136,68 @@
     return { text: text, sources: [], searched: false };
   }
 
+  function addSource(list, seen, url, title) {
+    if (typeof url !== 'string' || !/^https?:\/\//.test(url) || seen[url]) return;
+    seen[url] = 1; list.push({ url: url, title: title || '' });
+  }
+
   async function anthropic(o, onDelta) {
-    var text = '', stop = '', errored = '';
-    var reader = S.sseEvents(function (ev) {
-      var j; try { j = JSON.parse(ev.data); } catch (e) { return; }
-      if (j.type === 'error') { errored = findMessage(j) || 'Claude reported an error.'; return; }
-      if (j.type === 'content_block_delta' && j.delta && j.delta.type === 'text_delta') { text += j.delta.text; onDelta(j.delta.text); }
-      if (j.type === 'message_delta' && j.delta && j.delta.stop_reason) stop = j.delta.stop_reason;
-    });
-    var body = { model: o.model, max_tokens: 16000, stream: true, system: o.system,
-      messages: o.messages.map(function (m) {
-        return { role: m.role, content: m.image ? [{ type: 'image', source: { type: 'base64', media_type: m.image.mime, data: m.image.data } }, { type: 'text', text: m.content }] : m.content };
-      }),
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: o.schema } } };
-    await postStream('anthropic', o.base + '/v1/messages',
-      { 'x-api-key': o.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body, reader, o.signal, o.fetch);
-    if (errored) throw fail(errored, 0);
-    if (stop === 'refusal') throw fail('Claude declined to answer that.', 0);
-    return { text: text, sources: [], searched: false };
+    function run(search) {
+      var text = '', stop = '', errored = '', sources = [], seen = {};
+      var reader = S.sseEvents(function (ev) {
+        var j; try { j = JSON.parse(ev.data); } catch (e) { return; }
+        if (j.type === 'error') { errored = findMessage(j) || 'Claude reported an error.'; return; }
+        if (j.type === 'content_block_start' && j.content_block) {
+          var cb = j.content_block;
+          // Anything said before a search is not the reply: the reply is the text after the last search.
+          if (cb.type === 'server_tool_use' && text) { text = ''; if (o.onReset) o.onReset(); }
+          if (cb.type === 'web_search_tool_result' && Array.isArray(cb.content)) cb.content.forEach(function (r) { if (r && r.type === 'web_search_result') addSource(sources, seen, r.url, r.title); });
+        }
+        if (j.type === 'content_block_delta' && j.delta && j.delta.type === 'text_delta') { text += j.delta.text; onDelta(j.delta.text); }
+        if (j.type === 'message_delta' && j.delta && j.delta.stop_reason) stop = j.delta.stop_reason;
+      });
+      var body = { model: o.model, max_tokens: 16000, stream: true, system: o.system,
+        messages: o.messages.map(function (m) {
+          return { role: m.role, content: m.image ? [{ type: 'image', source: { type: 'base64', media_type: m.image.mime, data: m.image.data } }, { type: 'text', text: m.content }] : m.content };
+        }),
+        output_config: { effort: 'low', format: { type: 'json_schema', schema: o.schema } } };
+      if (search) body.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }];
+      return postStream('anthropic', o.base + '/v1/messages',
+        { 'x-api-key': o.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body, reader, o.signal, o.fetch).then(function () {
+        if (errored) throw fail(errored, 0);
+        if (stop === 'refusal') throw fail('Claude declined to answer that.', 0);
+        return { text: text, sources: sources, searched: search };
+      });
+    }
+    return withSearch('anthropic', o.model, o, run);
   }
 
   async function openai(o, onDelta) {
-    var text = '', errored = '';
-    var reader = S.sseEvents(function (ev) {
-      var j; try { j = JSON.parse(ev.data); } catch (e) { return; }
-      if (j.type === 'response.output_text.delta' && typeof j.delta === 'string') { text += j.delta; onDelta(j.delta); }
-      if (j.type === 'error' || j.type === 'response.failed') errored = findMessage(j.response || j) || 'OpenAI reported an error.';
-    });
-    var body = { model: o.model, instructions: o.system, stream: true, store: false,
-      input: o.messages.map(function (m) {
-        return { role: m.role, content: m.image ? [{ type: 'input_text', text: m.content }, { type: 'input_image', image_url: 'data:' + m.image.mime + ';base64,' + m.image.data }] : m.content };
-      }),
-      text: { format: { type: 'json_schema', name: 'isa_reply', strict: true, schema: o.schema } } };
-    if (/^(o\d|gpt-([5-9]|\d\d))/i.test(o.model)) body.reasoning = { effort: 'low' };
-    await postStream('openai', o.base + '/v1/responses', { authorization: 'Bearer ' + o.key }, body, reader, o.signal, o.fetch);
-    if (errored) throw fail(errored, 0);
-    return { text: text, sources: [], searched: false };
+    function run(search) {
+      var text = '', errored = '', sources = [], seen = {};
+      var cite = function (a) { if (a && a.type === 'url_citation') addSource(sources, seen, a.url, a.title); };
+      var reader = S.sseEvents(function (ev) {
+        var j; try { j = JSON.parse(ev.data); } catch (e) { return; }
+        if (j.type === 'response.output_text.delta' && typeof j.delta === 'string') { text += j.delta; onDelta(j.delta); }
+        if (j.type === 'response.output_text.annotation.added') cite(j.annotation);
+        if (j.type === 'response.completed' && j.response && Array.isArray(j.response.output)) j.response.output.forEach(function (it) {
+          ((it && it.content) || []).forEach(function (c) { ((c && c.annotations) || []).forEach(cite); });
+        });
+        if (j.type === 'error' || j.type === 'response.failed') errored = findMessage(j.response || j) || 'OpenAI reported an error.';
+      });
+      var body = { model: o.model, instructions: o.system, stream: true, store: false,
+        input: o.messages.map(function (m) {
+          return { role: m.role, content: m.image ? [{ type: 'input_text', text: m.content }, { type: 'input_image', image_url: 'data:' + m.image.mime + ';base64,' + m.image.data }] : m.content };
+        }),
+        text: { format: { type: 'json_schema', name: 'isa_reply', strict: true, schema: o.schema } } };
+      if (/^(o\d|gpt-([5-9]|\d\d))/i.test(o.model)) body.reasoning = { effort: 'low' };
+      if (search) body.tools = [{ type: 'web_search' }];
+      return postStream('openai', o.base + '/v1/responses', { authorization: 'Bearer ' + o.key }, body, reader, o.signal, o.fetch).then(function () {
+        if (errored) throw fail(errored, 0);
+        return { text: text, sources: sources, searched: search };
+      });
+    }
+    return withSearch('openai', o.model, o, run);
   }
 
   var CLIENTS = { gemini: gemini, ollama: ollama, anthropic: anthropic, openai: openai };

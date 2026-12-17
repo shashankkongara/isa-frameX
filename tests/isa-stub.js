@@ -60,12 +60,18 @@ function start(port) {
       } else if (req.url === '/v1/messages') {
         res.writeHead(200, Object.assign({ 'content-type': 'text/event-stream' }, cors));
         await write('event: message_start\ndata: {"type":"message_start"}\n\n');
+        if (j.tools) {
+          // What a web search looks like: a line of talk, the search, its results, then the reply.
+          await write('event: content_block_delta\ndata: ' + JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Let me check.' } }) + '\n\n');
+          await write('event: content_block_start\ndata: ' + JSON.stringify({ type: 'content_block_start', index: 1, content_block: { type: 'server_tool_use', id: 's1', name: 'web_search' } }) + '\n\n');
+          await write('event: content_block_start\ndata: ' + JSON.stringify({ type: 'content_block_start', index: 2, content_block: { type: 'web_search_tool_result', tool_use_id: 's1', content: [{ type: 'web_search_result', url: 'https://example.org/tide-pools', title: 'Tide pools' }] } }) + '\n\n');
+        }
         for (const p of parts) await write('event: content_block_delta\ndata: ' + JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } }) + '\n\n');
         await write('event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n');
       } else if (req.url === '/v1/responses') {
         res.writeHead(200, Object.assign({ 'content-type': 'text/event-stream' }, cors));
         for (const p of parts) await write('event: response.output_text.delta\ndata: ' + JSON.stringify({ type: 'response.output_text.delta', delta: p }) + '\n\n');
-        await write('event: response.completed\ndata: {"type":"response.completed"}\n\n');
+        await write('event: response.completed\ndata: ' + JSON.stringify({ type: 'response.completed', response: { output: j.tools ? [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', annotations: [{ type: 'url_citation', url: 'https://example.org/tide-pools', title: 'Tide pools' }] }] }] : [] } }) + '\n\n');
       } else { res.writeHead(404, cors); }
       res.end();
     });
