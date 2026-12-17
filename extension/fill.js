@@ -186,8 +186,9 @@
     if (e.target !== document && base && base.scrolls && base.scrolls.some(function (x) { return x[0] === e.target; })) keepScroll();
   }, true);
   var boxWatch = window.ResizeObserver ? new ResizeObserver(function () {
-    if (state.fill && base && boxSize(base) !== base.box) apply();
+    if (state.fill && base && (boxSize(base) !== base.box || base.fs !== isFull())) apply();
   }) : null;
+  function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
   function boxSize(b) { return b.ref ? b.ref.clientWidth + 'x' + b.ref.clientHeight : ''; }
 
   // The player area to cover: the video's own box, or a larger box around it (the player) when that
@@ -204,6 +205,8 @@
           area = { w: w, h: h, el: el };
         }
       }
+      // Nothing outside the full screen element is on screen: never measure against a box around it.
+      if (el === (document.fullscreenElement || document.webkitFullscreenElement)) break;
       el = el.parentElement;
     }
     return area;
@@ -236,6 +239,11 @@
     // the site may only fit the video into it a few frames later (YouTube does). Use the same box as before, and
     // if the video doesn't fit it yet, measure as if it did (fitted and centred, as the site will put it), so the
     // zoom is right straight away instead of waiting, or briefly switching off.
+    // In full screen the box to cover is the full screen element. A box around it (YouTube wraps its player in
+    // several of the same size) keeps its window size while the player is full screen: measuring against that one
+    // left the picture at its window size and place on a full screen.
+    var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (prevBox && fsEl && prevBox !== fsEl && prevBox.contains(fsEl)) prevBox = fsEl.contains(v) ? fsEl : null;
     if (prevBox && prevBox.isConnected && prevBox.contains(v)) {
       area = { w: prevBox.clientWidth, h: prevBox.clientHeight, el: prevBox };
       if (area.w && area.h && Math.abs(ew - area.w) > 2 && Math.abs(eh - area.h) > 2) {
@@ -266,7 +274,13 @@
     b.box = boxSize(b);
     // Hear about the player box changing size (full screen in or out) in the same frame, before it is painted,
     // rather than a few frames later from the window's resize event.
-    if (boxWatch) { boxWatch.disconnect(); if (b.ref) boxWatch.observe(b.ref); }
+    // Every box from the video up to the measured one is watched: in full screen it is the player itself that
+    // changes size, while a box around it keeps its window size.
+    b.fs = isFull();
+    if (boxWatch) {
+      boxWatch.disconnect();
+      for (var we = v.parentElement, wn = 0; we && wn < 12; we = we.parentElement, wn++) { boxWatch.observe(we); if (we === b.ref) break; }
+    }
     geom = { pw: pw, ph: ph, dr: dr, vr: vr, area: b.area };
     return b;
   }
