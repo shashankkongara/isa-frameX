@@ -101,10 +101,18 @@
 
     var ow = h('div', 'orbwrap'), orb = h('div', 'orb');
     orb.appendChild(h('div', 'rib a')); orb.appendChild(h('div', 'rib b')); orb.appendChild(h('div', 'shine'));
-    orb.addEventListener('click', function () { if (!(ui.orb && ui.orb.dragged())) hush(); });
+    // A tap on the orb turns voice mode on or off (a drag only spins it).
+    ui.orbEl = orb;
+    if (ISA.speech.canListen()) {
+      orb.setAttribute('role', 'button'); orb.setAttribute('aria-label', 'Voice mode'); orb.setAttribute('aria-pressed', 'false'); orb.title = 'Talk to Isa';
+      orb.addEventListener('click', function () { if (!(ui.orb && ui.orb.dragged())) setVoice(!voiceMode); });
+    }
     try { ui.orb = ISA.orb.mount(orb, 142); } catch (e) { ui.orb = null; }
     if (ui.orb) orb.classList.add('gl');
-    ow.appendChild(orb); ow.appendChild(h('div', 'hello', 'Ask about what you\'re watching'));
+    ow.appendChild(orb);
+    ui.vlabel = h('div', 'vlabel'); ui.vlabel.setAttribute('aria-live', 'polite'); ow.appendChild(ui.vlabel);
+    ow.appendChild(h('div', 'hello', 'Ask about what you\'re watching'));
+    if (ISA.speech.canListen()) ow.appendChild(h('div', 'hint', 'Tap the orb to talk'));
     panel.appendChild(ow);
 
     ui.vChat = h('div', 'view on'); ui.vChat.setAttribute('aria-live', 'polite');
@@ -122,7 +130,7 @@
     if (ISA.speech.canListen()) {
       ui.mic = h('button', 'mic'); ui.mic.type = 'button'; ui.mic.setAttribute('aria-label', 'Speak'); ui.mic.setAttribute('aria-pressed', 'false');
       ui.mic.appendChild(icon(['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M5.5 11.5a6.5 6.5 0 0 0 13 0', 'M12 18v3']));
-      ui.mic.addEventListener('click', function () { if (hearing) hearing.finish(); else startListening(); });
+      ui.mic.addEventListener('click', function () { if (voiceMode) return setVoice(false); if (hearing) hearing.finish(); else startListening(false); });
       bar.appendChild(ui.mic);
     }
     bar.appendChild(ui.send);
@@ -177,7 +185,7 @@
     // The orb only draws while the panel is open.
     clearTimeout(orbOff);
     if (ui.orb) { if (on) ui.orb.start(); else orbOff = setTimeout(function () { if (!isOpen) ui.orb.stop(); }, 450); }
-    if (!on) { if (hearing) hearing.cancel(); hush(); }
+    if (!on) { if (voiceMode) setVoice(false); if (hearing) hearing.cancel(); hush(); }
     // The class goes on a frame later so the slide-in has a starting point.
     requestAnimationFrame(function () { ui.panel.classList.toggle('open', on); });
     clearInterval(placeTimer);
@@ -260,7 +268,6 @@
     v.appendChild(g);
     var g2 = h('div', 'group');
     if (settings.provider !== 'ollama') g2.appendChild(switchRow('Web search', settings.search, function (on) { patch({ search: on }); }));
-    g2.appendChild(switchRow('Spoken answers', settings.voice, function (on) { patch({ voice: on }); }));
     g2.appendChild(switchRow('Reply inspector', settings.inspector, function (on) { patch({ inspector: on }); }));
     v.appendChild(g2);
     if (ui.modelNote) v.appendChild(h('div', 'note', ui.modelNote));
@@ -483,12 +490,27 @@
     if (on) { if (v && !ducked && !v.muted && v.volume > 0.12) { ducked = { v: v, was: v.volume }; try { v.volume = 0.12; } catch (e) { ducked = null; } } }
     else if (ducked) { try { if (Math.abs(ducked.v.volume - 0.12) < 0.02) ducked.v.volume = ducked.was; } catch (e) { /* video gone */ } ducked = null; }
   }
-  function startListening() {
-    if (busy || hearing) return;
+  // Two ways to use the microphone, and they never mix:
+  //  - the mic in the bar is dictation: your words are typed and sent, and the answer is text only;
+  //  - the orb is voice mode: Isa listens, answers aloud, and listens again until the orb is tapped again.
+  var voiceMode = false, transcribing = false;
+  function setVoice(on) {
+    if (on === voiceMode) return;
+    if (on && !ISA.speech.canListen()) return;
+    voiceMode = on;
+    ui.panel.classList.toggle('voice', on);
+    ui.orbEl.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (on) { show('chat'); if (busy) voiceLabel('Thinking'); else startListening(true); }
+    else { if (hearing) hearing.cancel(); hush(); voiceLabel(''); }
+  }
+  function voiceLabel(t) { if (ui.vlabel) ui.vlabel.textContent = t; }
+  function startListening(conversation) {
+    if (busy || hearing || transcribing) return;
     hush(); show('chat');
-    var typed = ui.input.value;
-    duck(true); orbState('hear');
-    ui.mic.classList.add('on'); ui.mic.setAttribute('aria-pressed', 'true'); ui.input.placeholder = 'Listening';
+    var typed = conversation ? '' : ui.input.value;
+    duck(true); orbState('hear'); if (conversation) voiceLabel('Listening');
+    if (ui.mic && !conversation) { ui.mic.classList.add('on'); ui.mic.setAttribute('aria-pressed', 'true'); }
+    ui.input.placeholder = 'Listening';
     // With a Gemini key the recording is written out a second time by the model, which hears names and
     // accents far better than the browser does; the browser's words are what shows while speaking.
     var better = !!(settings && settings.keys && settings.keys.gemini);
@@ -498,34 +520,47 @@
       onLevel: function (v) { if (ui.orb) ui.orb.level(v); },
       onEnd: function (t, why, audio) {
         hearing = null; duck(false); orbState(''); if (ui.orb) ui.orb.level(0);
-        ui.mic.classList.remove('on'); ui.mic.setAttribute('aria-pressed', 'false'); ui.input.placeholder = 'Ask Isa';
-        if (why === 'denied') { ui.input.value = typed; return notice('Allow the microphone for this site to talk to Isa.'); }
-        if (why === 'failed' && !audio) { ui.input.value = typed; return notice('The microphone is not available here.'); }
-        if (why === 'cancelled' || (!t && !audio)) { ui.input.value = typed; return; }
-        var go = function (words) { ui.input.value = ''; ui.input.placeholder = 'Ask Isa'; if (words) ask(words, true); else ui.input.value = typed; };
+        if (ui.mic) { ui.mic.classList.remove('on'); ui.mic.setAttribute('aria-pressed', 'false'); }
+        ui.input.placeholder = 'Ask Isa';
+        var quit = function (say) { ui.input.value = typed; if (conversation && voiceMode) setVoice(false); if (say) notice(say); };
+        if (why === 'denied') return quit('Allow the microphone for this site to talk to Isa.');
+        if (why === 'failed' && !audio) return quit('The microphone is not available here.');
+        // Cancelled, or nothing was said: voice mode ends quietly rather than listening forever.
+        if (why === 'cancelled' || (!t && !audio)) return quit('');
+        var go = function (words) {
+          transcribing = false; ui.input.value = ''; ui.input.placeholder = 'Ask Isa';
+          if (conversation && !voiceMode) return;                 // voice mode was switched off meanwhile
+          if (words) ask(words, conversation); else quit('');
+        };
         if (!audio) return go(t);
         // A short wait for the better transcript; the browser's words are used if it is slow or fails.
         var done = false, late = setTimeout(function () { if (!done) { done = true; go(t); } }, 4000);
-        ui.input.placeholder = 'Listening'; orbState('think');
+        transcribing = true; ui.input.placeholder = 'Listening'; orbState('think'); if (conversation) voiceLabel('Thinking');
         send({ isa: 'stt', audio: audio, hint: lastInfo ? [lastInfo.title, lastInfo.channel].filter(Boolean).join(', ') : '' }).then(function (r) {
           if (done) return; done = true; clearTimeout(late); orbState('');
           go(r && r.text ? r.text : t);
         });
       }
     });
-    if (!hearing) { duck(false); orbState(''); ui.mic.classList.remove('on'); }
+    if (!hearing) { duck(false); orbState(''); if (ui.mic) ui.mic.classList.remove('on'); if (conversation) setVoice(false); }
   }
   // A quiet line in the chat that is not part of the conversation.
   function notice(text) { var n = h('div', 'a'); n.appendChild(h('p', 'err', text)); ui.vChat.appendChild(n); ui.panel.classList.remove('empty'); scrollDown(); }
   function sayAnswer(text) {
     text = ISA.speech.plain(text);
-    if (!text) return;
+    if (!text) { if (voiceMode && isOpen && !busy) startListening(true); return; }
     var mine = talking = { stop: function () {} }, level = function (v) { if (ui.orb && talking === mine) ui.orb.level(v); };
     var play = function (p) {
       if (talking !== mine) { if (p) p.stop(); return; }
-      if (!p) { talking = null; return; }
+      if (!p) { talking = null; if (voiceMode && isOpen && !busy) startListening(true); return; }
       mine.stop = p.stop; duck(true); orbState('speak');
-      p.done.then(function () { if (talking === mine) { talking = null; duck(false); if (!busy) orbState(''); if (ui.orb) ui.orb.level(0); } });
+      voiceLabel('Speaking');
+      p.done.then(function () {
+        if (talking !== mine) return;
+        talking = null; duck(false); if (!busy) orbState(''); if (ui.orb) ui.orb.level(0);
+        // Her turn is over: in voice mode it is yours again.
+        if (voiceMode && isOpen && !busy) startListening(true);
+      });
     };
     send({ isa: 'tts', text: text }).then(function (a) {
       if (talking !== mine) return;
@@ -664,12 +699,21 @@
     renderChips(turn.reply ? turn.reply.follow_ups : []);
     saveChat();
     // A question asked aloud is answered aloud.
-    if (b.spoken && turn.reply && turn.reply.answer && settings && settings.voice && isOpen) sayAnswer(turn.reply.answer);
+    // Only voice mode talks. A failed turn in voice mode goes straight back to listening.
+    if (voiceMode && isOpen) { if (b.spoken && turn.reply) sayAnswer(turn.reply.answer); else if (b.spoken) setVoice(false); }
   }
   function stop() { if (busy && port) try { port.postMessage({ t: 'stop' }); } catch (e) { /* gone */ } }
-  function submit() { var t = ui.input.value.trim(); if (!t || busy) return; ui.input.value = ''; ask(t); }
+  function submit() {
+    // Send while the mic is on means "I'm done talking": the words go once, through the listening path.
+    if (hearing) { hearing.finish(); return; }
+    if (transcribing) return;
+    var t = ui.input.value.trim(); if (!t || busy) return;
+    // Typing is not voice mode.
+    if (voiceMode) setVoice(false);
+    ui.input.value = ''; ask(t);
+  }
   function onKey(e) {
-    if (e.key === 'Escape') { if (hearing) hearing.cancel(); else if (talking) hush(); else if (busy) stop(); else setOpen(false); return; }
+    if (e.key === 'Escape') { if (voiceMode) setVoice(false); else if (hearing) hearing.cancel(); else if (talking) hush(); else if (busy) stop(); else setOpen(false); return; }
     if (e.key === 'Enter' && !e.isComposing && e.composedPath()[0] === ui.input) { e.preventDefault(); submit(); }
   }
   // What Isa shows while she works says what she is doing for this request, not one line for everything.
@@ -696,7 +740,7 @@
         endTurn(b, { reply: { answer: notes.length ? notes.join(' ') : quick.say, moments: [], actions: quick.actions, follow_ups: [] }, quick: true });
       });
     }
-    setSendIcon(true); orbState('think'); b.slot.status.textContent = 'Thinking';
+    setSendIcon(true); orbState('think'); b.slot.status.textContent = 'Thinking'; if (voiceMode) voiceLabel('Thinking');
     refreshSettings().then(function () {
       if (busy !== b) return;
       if (settings && !settings.ready) { endTurn(b, { failed: 'Add your ' + settings.providers[settings.provider].name + ' key in Settings.' }); show('settings'); return; }

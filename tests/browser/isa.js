@@ -86,7 +86,7 @@ const CAPTIONS = JSON.stringify({ events: [
     assert.strictEqual(await pg.evaluate("document.querySelector('.isa-framex-btn').classList.contains('isa-on')"), false, '+ did not zoom');
     await input.fill('');
     const clicks0 = await pg.evaluate('window.__siteClicks');
-    await pg.locator('#isa-ask-host .orb').click({ force: true });
+    await pg.locator('#isa-ask-host .brand').click();
     assert.strictEqual(await pg.evaluate('window.__siteClicks'), clicks0);
     step('typing and clicks in the panel never reach the player');
 
@@ -328,35 +328,62 @@ const CAPTIONS = JSON.stringify({ events: [
     await setup({ provider: 'gemini', keys: { gemini: 'k-test' }, bases: { gemini: stub.url }, models: { gemini: 'gemini-3.8-flash' } });
     await pg3.evaluate("document.querySelector('video').muted=false; document.querySelector('video').volume=0.8");
     await pg3.click('.isa-ask-btn'); await pg3.waitForSelector('#isa-ask-host .panel.open');
-    const mic = pg3.locator('#isa-ask-host button[aria-label="Speak"]');
+    const mic = pg3.locator('#isa-ask-host button[aria-label="Speak"]'), orb3 = pg3.locator('#isa-ask-host .orb');
+    const root3 = (f) => pg3.evaluate(f);
+    const qs = () => pg3.locator('#isa-ask-host .q').allTextContents();
+    const feet = (n) => pg3.waitForFunction((n) => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.foot').length === n && document.getElementById('isa-ask-host').shadowRoot.querySelector('button[aria-label="Send"]'), n, { timeout: 12000 });
+    assert.strictEqual(await pg3.locator('#isa-ask-host .hint').textContent(), 'Tap the orb to talk');
+
+    // Dictation (the mic in the bar): words are typed and sent once, and the answer is not read out.
     await mic.click();
     assert.strictEqual(await mic.getAttribute('aria-pressed'), 'true'); assert.strictEqual(await pg3.locator('#isa-q').getAttribute('placeholder'), 'Listening');
     assert(await pg3.evaluate("document.querySelector('video').volume") < 0.2, 'the video goes quiet while Isa listens');
-    await inExt("__hear('catch me')"); assert.strictEqual(await pg3.locator('#isa-q').inputValue(), 'catch me');
-    before = stub.log.length;
-    await inExt("__hear('Catch me up', true)");
-    await pg3.waitForTimeout(1200); assert.strictEqual(stub.log.length, before, 'waits for a pause before sending');
-    await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.foot'), null, { timeout: 8000 });
-    // The recording was written out by the model, and its words (a name the browser would get wrong) are what was asked.
-    assert.strictEqual(await pg3.locator('#isa-ask-host .q').textContent(), 'What did Dr. Okonkwo-Reyes just say?');
+    await inExt("__hear('hey how')"); assert.strictEqual(await pg3.locator('#isa-q').inputValue(), 'hey how');
+    await inExt("__hear('Hey how are you', true)");
+    // Pressing Send while the mic is still on (what produced two messages before) sends it once.
+    await pg3.waitForTimeout(1300);
+    await pg3.locator('#isa-ask-host .send').click();
+    await feet(1); await pg3.waitForTimeout(3500);
+    assert.deepStrictEqual(await qs(), ['What did Dr. Okonkwo-Reyes just say?'], 'one message, in the model\'s better wording');
+    assert.strictEqual((await inExt('__played')).length, 0, 'dictation is never read out');
+    assert.strictEqual(await root3(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('voice')), false);
     const stt = stub.log.filter((l) => /:generateContent$/.test(l.url) && JSON.stringify(l.body).includes('audio/wav')).pop();
     assert(stt && stt.body.contents[0].parts[0].inlineData.data.length > 8000 && /Between the Tides, Low Water Films/.test(stt.body.contents[0].parts[1].text), 'the recording and the video\'s name went to the model');
     const wavHead = Buffer.from(stt.body.contents[0].parts[0].inlineData.data.slice(0, 64), 'base64'); assert(wavHead.slice(0, 4).toString() === 'RIFF' && wavHead.readUInt32LE(24) === 16000 && wavHead.readUInt16LE(22) === 1, 'a 16 kHz mono WAV');
-    await pg3.waitForFunction(() => true); await pg3.waitForTimeout(250);
-    const played = await inExt('__played');
-    assert(played.length === 1 && played[0].ok && played[0].rate === 24000 && played[0].bytes > 20000, 'the answer was spoken with the provider\'s voice: ' + JSON.stringify(played));
-    const tts = stub.log.filter((l) => /:generateContent$/.test(l.url)).pop();
-    assert(tts && /gemini-3.8-flash-tts/.test(tts.url) && /Tide pools form where rock traps the tide\.$/.test(tts.body.contents[0].parts[0].text) && !/\[\d+\]|\{/.test(tts.body.contents[0].parts[0].text));
     await pg3.waitForFunction("document.querySelector('video').volume > 0.75", null, { timeout: 5000 });
-    step('voice: heard text shown live, recording transcribed by the model, answer spoken, video volume lowered and restored');
-    // A typed question is not read out; a denied microphone says so.
-    await pg3.locator('#isa-q').fill('Catch me up'); await pg3.keyboard.press('Enter');
-    await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.foot').length === 2); await pg3.waitForTimeout(300);
-    assert.strictEqual((await inExt('__played')).length, 1);
+    step('dictation: Send while the mic is on gives one message (not two), answered in text only');
+    // Typed questions are silent too.
+    await pg3.locator('#isa-q').fill('Catch me up'); await pg3.keyboard.press('Enter'); await feet(2); await pg3.waitForTimeout(300);
+    assert.strictEqual((await inExt('__played')).length, 0);
+
+    // Voice mode (tap the orb): listens, answers aloud, then listens again by itself.
+    await orb3.click({ force: true });
+    await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('voice'));
+    assert.strictEqual(await pg3.locator('#isa-ask-host .vlabel').textContent(), 'Listening'); assert.strictEqual(await orb3.getAttribute('aria-pressed'), 'true');
+    await inExt("__hear('Catch me up', true)");
+    await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.vlabel').textContent === 'Speaking', null, { timeout: 12000 });
+    let played = await inExt('__played');
+    assert(played.length === 1 && played[0].ok && played[0].rate === 24000 && played[0].bytes > 20000, 'the answer was spoken with the provider\'s voice: ' + JSON.stringify(played));
+    const tts = stub.log.filter((l) => /:generateContent$/.test(l.url) && !JSON.stringify(l.body).includes('audio/wav')).pop();
+    assert(tts && /gemini-3.8-flash-tts/.test(tts.url) && /Tide pools form where rock traps the tide\.$/.test(tts.body.contents[0].parts[0].text) && !/\[\d+\]|\{/.test(tts.body.contents[0].parts[0].text));
+    await inExt('__rec = null');
+    await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.vlabel').textContent === 'Listening', null, { timeout: 6000 });
+    assert(await inExt('!!__rec'), 'after speaking she listens again without a click');
+    assert.strictEqual((await qs()).length, 3);
+    step('voice mode: tap the orb, she listens, answers aloud, and listens again');
+    // Tapping the orb again ends it; nothing more is sent or said.
+    await orb3.click({ force: true }); await pg3.waitForTimeout(3200);
+    assert.strictEqual(await root3(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('voice')), false);
+    assert.strictEqual((await qs()).length, 3); assert.strictEqual((await inExt('__played')).length, 1);
+    await pg3.waitForFunction("document.querySelector('video').volume > 0.75", null, { timeout: 5000 });
+    // Saying nothing ends voice mode by itself; a blocked microphone is explained.
+    await orb3.click({ force: true }); await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('voice'));
+    await inExt("__rec.onend()");
+    await pg3.waitForFunction(() => !document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('voice'));
     await mic.click(); await inExt("__rec.onerror({ error: 'not-allowed' }); __rec.onend()");
     await pg3.waitForFunction(() => /Allow the microphone/.test(document.getElementById('isa-ask-host').shadowRoot.querySelector('.view.on').textContent));
     assert.strictEqual(await mic.getAttribute('aria-pressed'), 'false');
-    step('typed questions stay silent; a blocked microphone is explained');
+    step('tap again to stop; silence ends voice mode; a blocked microphone is explained');
     await pg3.close(); await pg.bringToFront();
 
     // --- full screen: the panel moves into the full screen player and stays usable; Escape closes; fill still works

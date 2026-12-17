@@ -39,6 +39,9 @@
     '.orbgl{position:absolute;left:-18%;top:-18%;width:136%;height:136%;pointer-events:none;will-change:transform}',
     '.orb.gl{cursor:grab}.orb.gl.held{cursor:grabbing}',
     '.hello{font-size:20px;font-weight:500;color:#eef1f7;text-align:center;display:none}',
+    '.hint{display:none;font-size:13px;color:#8b93a7;margin-top:-6px}.empty .hint{display:block}.voice .hint,.voice .hello{display:none}',
+    '.vlabel{display:none;font-size:15px;font-weight:500;color:#cfe6ff;letter-spacing:.01em;min-height:20px}.voice .vlabel{display:block}',
+    '.voice .orb{width:104px;height:104px}.voice .orbwrap{padding:30px 0 16px}.voice .mic{color:#7cc4ff}',
     '.empty .hello{display:block;animation:rise .45s cubic-bezier(.22,.61,.36,1)}',
     // views
     '.view{flex:1 1 auto;min-height:0;overflow-y:auto;display:none;flex-direction:column;gap:12px;padding:4px 2px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent}',
