@@ -33,6 +33,9 @@
     '.shine{position:absolute;left:18%;top:10%;width:42%;height:26%;border-radius:50%;background:radial-gradient(ellipse,rgba(255,255,255,.75),transparent 70%)}',
     '.think .rib.a{animation-duration:1.9s}.think .rib.b{animation-duration:2.6s}',
     '.speak .orb{animation-duration:1.2s}',
+    // the WebGL orb takes over when it can be drawn: the CSS sphere underneath is switched off
+    '.orb.gl{background:none;box-shadow:none;overflow:visible;animation:none}.orb.gl .rib,.orb.gl .shine{display:none}',
+    '.orbgl{position:absolute;left:-18%;top:-18%;width:136%;height:136%;pointer-events:none}',
     '.hello{font-size:20px;font-weight:500;color:#eef1f7;text-align:center;display:none}',
     '.empty .hello{display:block;animation:rise .45s cubic-bezier(.22,.61,.36,1)}',
     // views

@@ -248,8 +248,8 @@ const CAPTIONS = JSON.stringify({ events: [
     pic = picOf(lastReq());
     assert(pic, 'the tab picture was used');
     const d2 = await pg2.evaluate((d) => new Promise((r) => { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const p = x.getImageData(40, i.height >> 1, 1, 1).data, q = x.getImageData(i.width - 60, i.height >> 1, 1, 1).data; r([i.width, i.height, p[0], p[1], p[2], q[0], q[1], q[2]]); }; i.src = 'data:image/jpeg;base64,' + d; }), pic.data);
-    assert(d2[2] > 200 && d2[3] < 60, 'left edge is the red bar: ' + d2); assert(d2[5] < 60 && d2[6] > 150 && d2[7] > 150, 'right edge is the cyan bar, so Isa was hidden for the picture: ' + d2);
-    assert.strictEqual(await pg2.evaluate("document.getElementById('isa-ask-host').style.visibility"), '');
+    assert(d2[2] > 200 && d2[3] < 60, 'left edge is the red bar: ' + d2); assert(d2[5] < 40 && d2[6] > 215 && d2[7] > 215, 'right edge is the cyan bar, so Isa was hidden for the picture: ' + d2);
+    assert.strictEqual(await pg2.evaluate("document.getElementById('isa-ask-host').style.opacity"), '');
     step('unreadable video: picture taken from the tab (' + d2[0] + 'x' + d2[1] + '), Isa hidden while it was taken');
     await pg2.close(); await pg.bringToFront();
 

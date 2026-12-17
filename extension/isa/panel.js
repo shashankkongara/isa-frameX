@@ -101,6 +101,8 @@
 
     var ow = h('div', 'orbwrap'), orb = h('div', 'orb');
     orb.appendChild(h('div', 'rib a')); orb.appendChild(h('div', 'rib b')); orb.appendChild(h('div', 'shine'));
+    try { ui.orb = ISA.orb.mount(orb, 142); } catch (e) { ui.orb = null; }
+    if (ui.orb) orb.classList.add('gl');
     ow.appendChild(orb); ow.appendChild(h('div', 'hello', 'Ask about what you\'re watching'));
     panel.appendChild(ow);
 
@@ -163,6 +165,8 @@
     build();
     isOpen = on;
     if (on) { mount(); place(); refreshSettings(); checkVideo(); }
+    // The orb only draws while the panel is open.
+    if (ui.orb) { if (on) ui.orb.start(); else ui.orb.stop(); }
     // The class goes on a frame later so the slide-in has a starting point.
     requestAnimationFrame(function () { ui.panel.classList.toggle('open', on); });
     clearInterval(placeTimer);
@@ -190,7 +194,10 @@
     if (v === 'inspect') renderInspect();
     if (v === 'chat') focusInput();
   }
-  function orbState(s) { ui.panel.classList.toggle('think', s === 'think'); ui.panel.classList.toggle('speak', s === 'speak'); }
+  function orbState(s) {
+    ui.panel.classList.toggle('think', s === 'think'); ui.panel.classList.toggle('speak', s === 'speak'); ui.panel.classList.toggle('hear', s === 'hear');
+    if (ui.orb) ui.orb.set(s);
+  }
 
   // ---------- settings ----------
   function refreshSettings() {
@@ -425,9 +432,9 @@
     } catch (e) { /* protected or cross-origin: try the tab picture */ }
     // Second way: a picture of the tab with Isa hidden for a moment, cut down to the video.
     return new Promise(function (resolve) {
-      var hid = host && host.style.visibility;
-      if (host) host.style.visibility = 'hidden';
-      var back = function () { if (host) host.style.visibility = hid || ''; };
+      // Opacity, not visibility: parts of the panel set their own visibility and would stay in the picture.
+      if (host) host.style.opacity = '0';
+      var back = function () { if (host) host.style.opacity = ''; };
       requestAnimationFrame(function () { requestAnimationFrame(function () {
         send({ isa: 'shot' }).then(function (r) {
           back();
@@ -484,7 +491,7 @@
       clear(lb.slot.body); orbState('think');
       grabFrame().then(function (img) { if (busy !== lb) return; lb.image = img; try { port.postMessage({ t: 'frame', id: lb.id, image: img }); } catch (e) { /* gone */ } });
     } else if (m.t === 'delta') {
-      if (m.answer) { if (busy.slot.status.parentNode) busy.slot.status.remove(); orbState('speak'); renderText(busy.slot.body, m.answer); scrollDown(); }
+      if (m.answer) { if (busy.slot.status.parentNode) busy.slot.status.remove(); orbState('speak'); if (ui.orb) ui.orb.pulse(); renderText(busy.slot.body, m.answer); scrollDown(); }
     } else if (m.t === 'retry') {
       // The first reply failed its check: what was shown is withdrawn, and the second try takes its place.
       clear(busy.slot.body); busy.slot.box.insertBefore(busy.slot.status, busy.slot.body);

@@ -89,7 +89,9 @@
       ],
       "js": [
         "isa/captions.js",
-        "isa/commands.js", "isa/providers.js",
+        "isa/commands.js",
+        "isa/providers.js",
+        "isa/orb.js",
         "isa/panel.css.js",
         "isa/panel.js"
       ],
