@@ -61,7 +61,7 @@ they explain limpets", "2x", "english subs", "fill"). It reads the video's capti
 arrive, and can jump to a moment or change the player.
 
 - **Sees the picture.** "Who is on screen?", "What does that sign say?". She looks at the frame when the question needs it.
-- **Voice.** Click the mic, ask aloud, and the answer is spoken back while the video goes quiet.
+- **Voice.** Tap the orb to talk with Isa: she listens, answers aloud and listens again. The mic in the bar only dictates.
 - **Web search** with sources, on Gemini, Claude and OpenAI.
 - **Subtitle words.** Option-click a word in the subtitles and she explains it in that line.
 

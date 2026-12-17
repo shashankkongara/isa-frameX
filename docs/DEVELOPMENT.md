@@ -181,9 +181,19 @@ Popup: an Isa bar above the two columns (`popup.html`, `popup.js`). A question t
 (`{isaPanel:'ask'}`), which opens the panel and asks; the popup closes. "In player" is `isaSettings.button`.
 `fill.js` ignores `isa` and `isaPanel` messages, otherwise it would answer them with its own state first.
 
-Voice: next to the browser's recognition the microphone is recorded (16 kHz mono WAV) and, with a Gemini key,
-written out again by the model (`providers.transcribe`, with the video's title as a hint). Those words are
-used; the browser's are what shows while speaking and the fallback after four seconds.
+Voice has two separate ways in, and they never mix:
+- The mic in the bar is dictation: the words go into the chat as text and the answer is text. Send while it
+  listens only finishes the listening (`hearing.finish()`), it never sends a second time.
+- A tap on the orb is voice mode (`voiceMode` in `panel.js`): listen, answer aloud, listen again, until the orb
+  is tapped again, Escape, or the panel closes. Only voice mode ever speaks.
+
+The microphone is recorded next to the browser's recognition (16 kHz mono WAV). With Gemini the recording goes
+with the question in the same request (`VOICE_SCHEMA`: the reply starts with `heard`, the words as the model
+heard them, which replace the browser's guess in the chat). Other providers get the words from
+`providers.transcribe` first. The spoken answer is streamed (`providers.speakStream`, worker `say` / `hush`,
+`speech.player`): 24 kHz PCM pieces are played without gaps as they arrive, and a piece can end on half a
+sample, so the odd byte is carried over. Send only the words to the speech model: an instruction in the text
+is read aloud. Measured with a real key: first sound in under a second, a spoken question answered in 2 to 4 s.
 
 - The fill engine in full screen: the box to cover is the full screen element. YouTube wraps its player in
   boxes of the same size, and those keep their window size while the player is full screen; measuring against
