@@ -199,6 +199,11 @@ In voice mode nothing is typed into the chat bar: the bar and the chips fold awa
 (`.vcap`) and rise into it when they are sent (`caption('', true)`). Voice mode hands over after one second of
 quiet, dictation after 1.6 s (`quiet` in `speech.listen`, measured from the recording's loudness).
 
+The recording is made with MediaRecorder and decoded to PCM when listening ends (`recorder().stop()` is a
+promise); loudness comes from an AnalyserNode read 20 times a second. No ScriptProcessorNode: Chrome logs it as
+deprecated and the warning lands in the extension's Errors list. The orb's drawing size only follows its shown
+size once that has settled, and loudness is eased, or the orb shivers.
+
 - Bars that are part of the picture (`sampleBars`, `captureBars` in `fill.js`): the player button zooms until
   the picture itself, not its frame, reaches every edge. Readable video is sampled from the frame, also while
   paused. Protected video reads as black, so it is measured from a picture of the tab (`{isa:'shot'}`), the

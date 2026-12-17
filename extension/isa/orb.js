@@ -14,7 +14,7 @@
     'void main(){',
     ' vec2 uv=(gl_FragCoord.xy-.5*res)/(.5*min(res.x,res.y));',
     // The sphere fills 78% of the canvas; the rest is its glow. Speaking and hearing make it swell a little.
-    ' float R=.74+.035*sin(t*1.35)+.05*level*(speak+hear);',
+    ' float R=.74+.035*sin(t*1.35)+.022*level*(speak+hear);',
     ' float d=length(uv);',
     ' float glow=exp(-max(d-R,0.)*7.)*(.42+.35*level*(speak+hear)+.12*think);',
     ' vec3 halo=mix(vec3(.16,.42,1.),vec3(.45,.3,1.),.5+.5*sin(t*.6))*glow;',
@@ -70,9 +70,13 @@
     box.appendChild(cv);
     // Drawn at exactly the size it is shown (the orb is large on an empty chat and small above one), so it
     // stays crisp and does not shimmer when scaled down.
-    function fit() {
+    // While the orb is changing size (it grows for voice mode) the drawing size is left alone and only catches
+    // up once the size has settled: resizing on every frame of the change made it shiver.
+    var seenW = 0, seenAt = 0;
+    function fit(ts) {
       var w = cv.clientWidth || size || 128, want = Math.max(32, Math.min(512, Math.round(w * Math.min(2, root.devicePixelRatio || 1))));
-      if (want !== px) { px = want; cv.width = cv.height = px; }
+      if (w !== seenW) { seenW = w; seenAt = ts || 0; if (px > 2) return; }
+      if (want !== px && (px <= 2 || !ts || ts - seenAt > 180)) { px = want; cv.width = cv.height = px; }
     }
     fit();
 
@@ -109,7 +113,7 @@
       var dt = Math.min(0.1, (ts - last) / 1000); last = ts;
       // States cross-fade instead of switching, so the orb never jumps.
       ['think', 'speak', 'hear'].forEach(function (k) { now[k] += (want[k] - now[k]) * Math.min(1, dt * 5); });
-      fit();
+      fit(ts);
       if (!held) {
         // Coasting after a throw, then the tilt eases back upright.
         yaw += vy * dt; vy *= Math.pow(0.12, dt); vx = 0;
@@ -118,7 +122,7 @@
       nearNow += (nearWant - nearNow) * Math.min(1, dt * 6);
       kick *= Math.pow(0.02, dt);
       var target = Math.max(level, kick);
-      levelNow += (target - levelNow) * Math.min(1, dt * (target > levelNow ? 18 : 6));
+      levelNow += (target - levelNow) * Math.min(1, dt * (target > levelNow ? 9 : 4));
       gl.viewport(0, 0, px, px); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform2f(U.res, px, px); gl.uniform1f(U.t, still ? 3.2 : (ts - t0) / 1000);
       gl.uniform1f(U.think, now.think); gl.uniform1f(U.speak, now.speak); gl.uniform1f(U.hear, now.hear); gl.uniform1f(U.level, levelNow); gl.uniform2f(U.turn, yaw, pitch); gl.uniform1f(U.near, nearNow);
