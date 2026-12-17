@@ -342,7 +342,8 @@
   function saveChat() {
     if (!chat.turns.length) return;
     store(true).then(function (list) {
-      var copy = JSON.parse(JSON.stringify(chat));
+      // Pictures stay in this chat only; they are not written to History.
+      var copy = JSON.parse(JSON.stringify(chat, function (k, val) { return k === 'image' ? undefined : val; }));
       list = [copy].concat(list.filter(function (c) { return c.id !== chat.id; })).slice(0, 200);
       store(false, list);
     });
@@ -379,6 +380,76 @@
     });
   }
 
+  // ---------- seeing the picture ----------
+  // Questions that are plainly about what is on screen get the frame with the first request. For the
+  // rest, the model asks for it when it needs it (the "look" action).
+  var VISUAL = /\b(who(?:'s| is| are|se)?\b.{0,24}\b(this|that|he|she|they|these|those|guy|man|woman|girl|boy|person|people|actor|actress|on screen|speaking|talking)|what(?:'s| is| are)? (this|that|these|those|he|she|they|it)\b|on (the )?screen|in (the|this) (frame|shot|scene|picture|image|background)|look(s|ing)? (at|like)|see (this|that|the)|can you see|wearing|holding|what colou?r|read (this|that|the)|what does (it|that|this|the sign|the text) say|where is (this|that)|what (place|city|car|brand|logo|game|animal|plant|building|song is playing)|describe|this (frame|shot|scene|guy|man|woman|person|place|thing))\b/i;
+
+  function mainVideo() {
+    var best = null, area = 0;
+    Array.prototype.forEach.call(document.querySelectorAll('video'), function (v) {
+      var r = v.getBoundingClientRect(), a = r.width * r.height;
+      if (a > area && v.readyState >= 2) { best = v; area = a; }
+    });
+    return best;
+  }
+  // True when a canvas is (nearly) all black: what a protected video gives when it is read.
+  function blank(cv) {
+    try {
+      var s = document.createElement('canvas'); s.width = 32; s.height = 18;
+      var c = s.getContext('2d'); c.drawImage(cv, 0, 0, 32, 18);
+      var d = c.getImageData(0, 0, 32, 18).data, top = 0;
+      for (var i = 0; i < d.length; i += 4) top = Math.max(top, d[i], d[i + 1], d[i + 2]);
+      return top < 14;
+    } catch (e) { return true; }
+  }
+  function toImage(cv) {
+    try { var u = cv.toDataURL('image/jpeg', 0.82), k = u.indexOf(','); return k > 0 ? { mime: 'image/jpeg', data: u.slice(k + 1) } : null; }
+    catch (e) { return null; }
+  }
+  function sized(w, hgt) {
+    var k = Math.min(1, 1024 / Math.max(1, w)), cv = document.createElement('canvas');
+    cv.width = Math.max(2, Math.round(w * k)); cv.height = Math.max(2, Math.round(hgt * k));
+    return cv;
+  }
+  // The frame on screen as { mime, data }, or null when the site does not let it be read.
+  function grabFrame() {
+    var v = mainVideo();
+    if (!v) return Promise.resolve(null);
+    try {
+      if (v.videoWidth) {
+        var cv = sized(v.videoWidth, v.videoHeight);
+        cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+        if (!blank(cv)) { var img = toImage(cv); if (img) return Promise.resolve(img); }
+      }
+    } catch (e) { /* protected or cross-origin: try the tab picture */ }
+    // Second way: a picture of the tab with Isa hidden for a moment, cut down to the video.
+    return new Promise(function (resolve) {
+      var hid = host && host.style.visibility;
+      if (host) host.style.visibility = 'hidden';
+      var back = function () { if (host) host.style.visibility = hid || ''; };
+      requestAnimationFrame(function () { requestAnimationFrame(function () {
+        send({ isa: 'shot' }).then(function (r) {
+          back();
+          if (!r || !r.url) return resolve(null);
+          var im = new Image();
+          im.onload = function () {
+            try {
+              var k = im.naturalWidth / Math.max(1, window.innerWidth), b = v.getBoundingClientRect();
+              var x = Math.max(0, b.left), y = Math.max(0, b.top), w = Math.min(window.innerWidth, b.right) - x, hh = Math.min(window.innerHeight, b.bottom) - y;
+              if (w < 40 || hh < 40) return resolve(null);
+              var out = sized(w * k, hh * k);
+              out.getContext('2d').drawImage(im, x * k, y * k, w * k, hh * k, 0, 0, out.width, out.height);
+              resolve(blank(out) ? null : toImage(out));
+            } catch (e) { resolve(null); }
+          };
+          im.onerror = function () { resolve(null); };
+          im.src = r.url;
+        }, function () { back(); resolve(null); });
+      }); });
+    });
+  }
+
   // ---------- acting on the player ----------
   function runActions(actions) {
     var notes = [], chain = Promise.resolve();
@@ -406,7 +477,13 @@
   }
   function onPort(m) {
     if (!busy || !m || m.id !== busy.id) return;
-    if (m.t === 'delta') {
+    if (m.t === 'look') {
+      // The model asked to see the frame.
+      var lb = busy; lb.slot.status.textContent = 'Looking';
+      if (!lb.slot.status.parentNode) lb.slot.box.insertBefore(lb.slot.status, lb.slot.body);
+      clear(lb.slot.body); orbState('think');
+      grabFrame().then(function (img) { if (busy !== lb) return; lb.image = img; try { port.postMessage({ t: 'frame', id: lb.id, image: img }); } catch (e) { /* gone */ } });
+    } else if (m.t === 'delta') {
       if (m.answer) { if (busy.slot.status.parentNode) busy.slot.status.remove(); orbState('speak'); renderText(busy.slot.body, m.answer); scrollDown(); }
     } else if (m.t === 'retry') {
       // The first reply failed its check: what was shown is withdrawn, and the second try takes its place.
@@ -417,7 +494,7 @@
       inspected.unshift({ q: b.q, attempts: res.attempts || [], ok: res.ok, when: Date.now() }); inspected = inspected.slice(0, 10);
       if (view === 'inspect') renderInspect();
       if (!res.ok) return endTurn(b, { failed: res.error });
-      runActions(res.reply.actions).then(function (notes) { endTurn(b, { reply: res.reply, sources: res.sources, model: res.model, notes: notes }); });
+      runActions(res.reply.actions).then(function (notes) { endTurn(b, { reply: res.reply, sources: res.sources, model: res.model, notes: notes, image: res.looked ? b.image : null }); });
     } else if (m.t === 'error') endTurn(busy, { failed: m.message });
     else if (m.t === 'stopped') endTurn(busy, { failed: 'Stopped.' });
   }
@@ -457,10 +534,18 @@
         if (busy !== b) return;
         if (!chat.turns.length) { chat.videoId = ctx.id || ''; chat.site = ctx.site; chat.title = ctx.title; chat.when = Date.now(); }
         b.slot.status.textContent = ctx.lines && ctx.lines.length ? 'Reading the captions' : 'Thinking';
-        var history = chat.turns.filter(function (t) { return t.reply && !t.quick; }).map(function (t) { return { q: t.q, a: JSON.stringify(t.reply) }; });
+        var told = chat.turns.filter(function (t) { return t.reply && !t.quick; }).slice(-8), lastPic = -1;
+        told.forEach(function (t, i) { if (t.image) lastPic = i; });
+        var history = told.map(function (t, i) { return { q: t.q, a: JSON.stringify(t.reply), image: i === lastPic ? t.image : null }; });
         var mode = breakNext; breakNext = '';
-        try { connect().postMessage({ t: 'ask', id: b.id, question: text, context: ctx, history: history, breakMode: mode }); }
-        catch (e) { port = null; endTurn(b, { failed: 'The extension was updated. Reload the page.' }); }
+        var go = function (img) {
+          if (busy !== b) return;
+          b.image = img || null;
+          try { connect().postMessage({ t: 'ask', id: b.id, question: text, context: ctx, history: history, breakMode: mode, image: b.image }); }
+          catch (e) { port = null; endTurn(b, { failed: 'The extension was updated. Reload the page.' }); }
+        };
+        if (VISUAL.test(text)) { b.slot.status.textContent = 'Looking'; return grabFrame().then(go); }
+        go(null);
       });
     });
   }

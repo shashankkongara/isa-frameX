@@ -17,7 +17,8 @@
     set_audio: { text: true },
     fill_on: {}, fill_off: {},
     set_zoom: { value: [100, 200] },                 // percent
-    fullscreen_on: {}, fullscreen_off: {}
+    fullscreen_on: {}, fullscreen_off: {},
+    look: {}                                         // asks for a picture of the frame on screen; never reaches the player
   };
 
   // Kept to the JSON Schema subset that Gemini, Ollama, Claude and OpenAI structured outputs all take:

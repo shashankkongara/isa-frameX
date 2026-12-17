@@ -22,6 +22,7 @@
   }
   function save(s) { try { api.storage.local.set({ isaSettings: s }); } catch (e) { /* storage unavailable */ } }
 
+  function okImage(i) { return i && /^image\/(jpeg|png|webp)$/.test(i.mime) && typeof i.data === 'string' && i.data.length < 3000000 ? { mime: i.mime, data: i.data } : null; }
   function mask(k) { return k ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022' + String(k).slice(-4) : ''; }
   function publicView(s) {
     var keys = {};
@@ -58,6 +59,15 @@
         } catch (e) { respond(null); }
         return;
       }
+      if (msg.isa === 'shot') {
+        // A picture of the tab as the viewer sees it, for videos a page script may not read (protected video).
+        try {
+          var shot = function (url) { void api.runtime.lastError; respond(url ? { url: url } : null); };
+          var sp = api.tabs.captureVisibleTab(sender.tab.windowId, { format: 'jpeg', quality: 85 }, function (u) { if (!sp || !sp.then) shot(u); });
+          if (sp && sp.then) sp.then(shot, function () { respond(null); });
+        } catch (e) { respond(null); }
+        return;
+      }
       if (msg.isa === 'models') {
         return ISA.providers.listModels({ provider: s.provider, key: s.keys[s.provider], base: s.bases[s.provider] })
           .then(function (list) { respond({ models: list }); }, function (e) { respond({ models: ISA.providers.PROVIDERS[s.provider].models, error: e.message }); });
@@ -69,25 +79,35 @@
 
   api.runtime.onConnect.addListener(function (port) {
     if (port.name !== 'isa') return;
-    var abort = null, open = true;
+    var abort = null, open = true, waitingLook = null;
     function send(m) { if (open) try { port.postMessage(m); } catch (e) { open = false; } }
     port.onDisconnect.addListener(function () { open = false; if (abort) abort.abort(); });
     port.onMessage.addListener(function (msg) {
       if (!msg) return;
       if (msg.t === 'stop') { if (abort) abort.abort(); return; }
+      if (msg.t === 'frame') { if (waitingLook && waitingLook.id === msg.id) { var w = waitingLook; waitingLook = null; w.done(okImage(msg.image)); } return; }
       if (msg.t !== 'ask') return;
       if (abort) abort.abort();
       var mine = abort = new AbortController(), id = msg.id;
       load().then(function (s) {
         var model = s.models[s.provider];
         return ISA.brain.ask({
-          question: String(msg.question || '').slice(0, 4000), context: msg.context || {}, history: msg.history || [], breakMode: msg.breakMode || '',
+          question: String(msg.question || '').slice(0, 4000), context: msg.context || {}, history: (msg.history || []).map(function (h) { return { q: h.q, a: h.a, image: okImage(h.image) }; }),
+          breakMode: msg.breakMode || '', image: okImage(msg.image),
+          // The model asked to see the frame: the panel takes the picture and sends it back.
+          look: function () {
+            return new Promise(function (done) {
+              waitingLook = { id: id, done: done };
+              send({ t: 'look', id: id });
+              setTimeout(function () { if (waitingLook && waitingLook.id === id) { waitingLook = null; done(null); } }, 6000);
+            });
+          },
           call: function (messages, onDelta) {
             return ISA.providers.chat({ provider: s.provider, model: model, key: s.keys[s.provider], base: s.bases[s.provider],
               system: ISA.brain.SYSTEM, messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: s.search, signal: mine.signal }, onDelta);
           }
         }, function (type, data) { send({ t: type, id: id, answer: data.answer, error: data.error }); })
-          .then(function (result) { result.model = ISA.providers.displayName(model); send({ t: 'done', id: id, result: result }); });
+          .then(function (result) { if (mine.signal.aborted) return send({ t: 'stopped', id: id }); result.model = ISA.providers.displayName(model); send({ t: 'done', id: id, result: result }); });
       }).catch(function (e) {
         if (e && e.name === 'AbortError') return send({ t: 'stopped', id: id });
         send({ t: 'error', id: id, message: e && e.isa ? e.message : 'Something went wrong. Try again.' });

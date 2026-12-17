@@ -48,5 +48,40 @@ function model(replies) {
   m = model([good]);
   await brain.ask({ question: 'And then?', context: { site: 'Netflix', title: 'T', duration: 0, time: 5 }, history: [{ q: 'Catch me up', a: good }], call: m.call });
   assert.strictEqual(m.calls[0].length, 3); assert(/TRANSCRIPT: none/.test(m.calls[0][2].content) && /Length: unknown/.test(m.calls[0][2].content)); console.log('history and a missing transcript');
+
+  // 6. Seeing the picture. The model asks to look: the frame is fetched and the question asked again.
+  const lookReply = JSON.stringify({ answer: '', moments: [], actions: [{ type: 'look', value: 0, text: '' }], follow_ups: [] });
+  const pic = { mime: 'image/jpeg', data: 'AAAA' };
+  let looks = 0; seen = [];
+  m = model([lookReply, good]);
+  r = await brain.ask({ question: 'Anything odd here?', context: ctx, look: async () => { looks++; return pic; }, call: m.call }, (t) => seen.push(t));
+  assert(r.ok && r.looked && looks === 1 && m.calls.length === 2 && seen.indexOf('look') !== -1 && seen.indexOf('retry') === -1);
+  assert(!m.calls[0][0].image && m.calls[1][0].image.data === 'AAAA' && /attached picture is the frame/.test(m.calls[1][0].content));
+  assert(r.reply.actions.every((a) => a.type !== 'look'), 'look never reaches the player');
+  console.log('model asks to look: 1 picture, asked again with it, not counted as a failed reply');
+
+  // A picture sent with the question: one request, and "look" is not asked for twice.
+  m = model([lookReply]); looks = 0;
+  r = await brain.ask({ question: 'Who is this?', context: ctx, image: pic, look: async () => { looks++; return pic; }, call: m.call });
+  assert(r.ok && looks === 0 && m.calls.length === 1 && m.calls[0][0].image.data === 'AAAA' && r.reply.answer === "I couldn't make that out.");
+  console.log('picture sent up front: 1 request, no second look');
+
+  // The site protects the picture: the model is told so, in words.
+  m = model([lookReply, good]);
+  r = await brain.ask({ question: 'Anything odd here?', context: ctx, look: async () => null, call: m.call });
+  assert(r.ok && !r.looked && !m.calls[1][0].image && /No picture can be taken/.test(m.calls[1][0].content)); console.log('no picture possible: said plainly to the model');
+
+  // Looking, then a bad reply, then a good one: the retry still happens once.
+  m = model([lookReply, 'oops', good]);
+  r = await brain.ask({ question: 'Anything odd here?', context: ctx, look: async () => pic, call: m.call });
+  assert(r.ok && m.calls.length === 3 && r.attempts.length === 3 && r.attempts[1].ok === false);
+  m = model([lookReply, 'oops', 'oops', good]);
+  r = await brain.ask({ question: 'Anything odd here?', context: ctx, look: async () => pic, call: m.call });
+  assert(!r.ok && m.calls.length === 3); console.log('look + one retry; two bad replies still end it');
+
+  // A follow-up carries the newest earlier picture, and only that one.
+  m = model([good]);
+  await brain.ask({ question: 'And the first one?', context: ctx, history: [{ q: 'a', a: good, image: { mime: 'image/jpeg', data: 'OLD' } }, { q: 'b', a: good, image: pic }, { q: 'c', a: good }], call: m.call });
+  assert(!m.calls[0][0].image && m.calls[0][2].image.data === 'AAAA' && !m.calls[0][4].image && !m.calls[0][6].image); console.log('follow-up: newest earlier picture only');
   console.log('PASS');
 })().catch(e => { console.error(e); process.exit(1); });

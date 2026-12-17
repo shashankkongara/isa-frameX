@@ -74,7 +74,10 @@
     if (/gemini-([3-9]|\d\d)/.test(o.model)) gen.thinkingConfig = { thinkingLevel: 'low' };
     var body = {
       systemInstruction: { parts: [{ text: o.system }] },
-      contents: o.messages.map(function (m) { return { role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }; }),
+      contents: o.messages.map(function (m) {
+        var parts = m.image ? [{ inlineData: { mimeType: m.image.mime, data: m.image.data } }, { text: m.content }] : [{ text: m.content }];
+        return { role: m.role === 'assistant' ? 'model' : 'user', parts: parts };
+      }),
       generationConfig: gen
     };
     if (search) body.tools = [{ google_search: {} }];
@@ -122,7 +125,7 @@
       var t = j.message && j.message.content;
       if (typeof t === 'string' && t) { text += t; onDelta(t); }
     });
-    var messages = [{ role: 'system', content: o.system }].concat(o.messages.map(function (m) { return { role: m.role, content: m.content }; }));
+    var messages = [{ role: 'system', content: o.system }].concat(o.messages.map(function (m) { var x = { role: m.role, content: m.content }; if (m.image) x.images = [m.image.data]; return x; }));
     await postStream('ollama', o.base + '/api/chat', {}, { model: o.model, messages: messages, stream: true, format: o.schema, options: { temperature: 0.2 } }, reader, o.signal, o.fetch);
     if (errored) throw fail('Ollama: ' + errored.slice(0, 200), 0);
     return { text: text, sources: [], searched: false };
@@ -137,7 +140,9 @@
       if (j.type === 'message_delta' && j.delta && j.delta.stop_reason) stop = j.delta.stop_reason;
     });
     var body = { model: o.model, max_tokens: 16000, stream: true, system: o.system,
-      messages: o.messages.map(function (m) { return { role: m.role, content: m.content }; }),
+      messages: o.messages.map(function (m) {
+        return { role: m.role, content: m.image ? [{ type: 'image', source: { type: 'base64', media_type: m.image.mime, data: m.image.data } }, { type: 'text', text: m.content }] : m.content };
+      }),
       output_config: { effort: 'low', format: { type: 'json_schema', schema: o.schema } } };
     await postStream('anthropic', o.base + '/v1/messages',
       { 'x-api-key': o.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body, reader, o.signal, o.fetch);
@@ -154,7 +159,9 @@
       if (j.type === 'error' || j.type === 'response.failed') errored = findMessage(j.response || j) || 'OpenAI reported an error.';
     });
     var body = { model: o.model, instructions: o.system, stream: true, store: false,
-      input: o.messages.map(function (m) { return { role: m.role, content: m.content }; }),
+      input: o.messages.map(function (m) {
+        return { role: m.role, content: m.image ? [{ type: 'input_text', text: m.content }, { type: 'input_image', image_url: 'data:' + m.image.mime + ';base64,' + m.image.data }] : m.content };
+      }),
       text: { format: { type: 'json_schema', name: 'isa_reply', strict: true, schema: o.schema } } };
     if (/^(o\d|gpt-([5-9]|\d\d))/i.test(o.model)) body.reasoning = { effort: 'low' };
     await postStream('openai', o.base + '/v1/responses', { authorization: 'Bearer ' + o.key }, body, reader, o.signal, o.fetch);

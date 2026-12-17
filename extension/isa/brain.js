@@ -17,14 +17,15 @@
     '- Answer in the language the person writes in.',
     '- What was said in the video comes only from the transcript. Quote it exactly. If there is no transcript, or it does not cover the moment, say so in one sentence. Never recall or invent dialogue.',
     '- Do not give away what happens after the viewer\'s position unless they ask about it. A recap stops at the viewer\'s position.',
-    '- You cannot see the picture. If a question needs the picture, answer from the transcript and title when they are enough, and otherwise say in one sentence that you can\'t see the frame yet.',
+    '- You can see the picture. When a picture of the frame on screen is attached, use it. When the question is about what is on screen (who or what is shown, what something looks like, text or signs in the picture, where this is) and no picture is attached, reply with "answer": "" and "actions": [{"type":"look","value":0,"text":""}] and nothing else: the frame will be sent to you at once. Never say you cannot see the video.',
+    '- People in the picture: name someone only when their face is clearly visible and the title, channel, captions, text on screen or what you know about this video make it clear who they are. Otherwise describe them in a few words. No guesses about people who are turned away, blurred or far off.',
     '- If you are not sure of a fact about the video or the people in it, say so. Do not guess names.',
     '',
     'How to reply',
     '- Reply with one JSON object and nothing else: {"answer", "moments", "actions", "follow_ups"}.',
     '- "answer": what you say. Do not write times or timestamps in it; put them in "moments".',
     '- "moments": parts of the video worth jumping to, as {"seconds", "label"}. Use the transcript\'s times. Never a time past the end of the video. Empty when none fit.',
-    '- "actions": what the player should do now, as {"type", "value", "text"}; send value 0 and text "" when an action does not use them. Use them only when the person asks for something to happen ("pause", "go to the part where", "skip the intro", "faster", "turn on subtitles", "fill the screen"). Seek with {"type":"seek","value":<seconds from the start>}. When you act, "answer" is a few words saying what you did.',
+    '- "actions": what the player should do now, as {"type", "value", "text"}; send value 0 and text "" when an action does not use them. Apart from "look", use them only when the person asks for something to happen ("pause", "go to the part where", "skip the intro", "faster", "turn on subtitles", "fill the screen"). Seek with {"type":"seek","value":<seconds from the start>}. When you act, "answer" is a few words saying what you did.',
     '- "follow_ups": up to three short questions the person might ask next, or an empty list.'
   ].join('\n');
 
@@ -77,37 +78,67 @@
       ' Reply again with one JSON object that follows the schema exactly, with the same content corrected.';
   }
 
-  // o: { question, context, history: [{ q, a }], breakMode?, search?, call(messages, onDelta) -> { text, sources } }
-  // emit(type, data): 'delta' { answer }, 'retry' { error }.
-  // Resolves to { ok, reply?, sources, attempts: [{ n, raw, ok, error, sent? }], error? }. Never more than two attempts.
+  var WITH_PICTURE = '\n\nThe attached picture is the frame on screen right now.';
+  var NO_PICTURE = '\n\nNo picture can be taken of this video (the site protects it). Answer from the transcript and what you know, and say in a few words that this video\'s picture can\'t be read.';
+
+  // o: { question, context, history: [{ q, a, image? }], image?, look?() -> image | null, breakMode?,
+  //      call(messages, onDelta) -> { text, sources } }.  An image is { mime, data } with base64 data.
+  // emit(type, data): 'delta' { answer }, 'retry' { error }, 'look' {}.
+  // Resolves to { ok, reply?, sources, looked, attempts: [{ n, raw, ok, error, sent? }], error? }.
+  // A reply that fails its check is retried once. A reply that only asks to look is not a failure: the
+  // picture is fetched and the question asked again, once.
   async function ask(o, emit) {
     emit = emit || function () {};
     var messages = [];
-    (o.history || []).slice(-8).forEach(function (h) {
-      messages.push({ role: 'user', content: h.q });
+    var hist = (o.history || []).slice(-8), lastPic = -1;
+    hist.forEach(function (h, i) { if (h.image) lastPic = i; });
+    hist.forEach(function (h, i) {
+      // Only the newest earlier picture is sent again, so a follow-up can still refer to it.
+      var m = { role: 'user', content: h.q };
+      if (i === lastPic && !o.image) m.image = h.image;
+      messages.push(m);
       messages.push({ role: 'assistant', content: h.a });
     });
-    messages.push({ role: 'user', content: describe(o.context) + '\n\nQUESTION\n' + o.question });
+    var base = describe(o.context) + '\n\nQUESTION\n' + o.question;
+    var ask1 = { role: 'user', content: base + (o.image ? WITH_PICTURE : '') };
+    if (o.image) ask1.image = o.image;
+    messages.push(ask1);
 
     var attempts = [], sources = [], ctx = { duration: o.context && o.context.duration };
-    for (var n = 1; n <= 2; n++) {
+    var looked = !!o.image, failures = 0;
+    for (var n = 1; n <= 3; n++) {
       var raw = '';
-      var res = await o.call(messages, function (d) { raw += d; emit('delta', { answer: stream.partialAnswer(raw) }); });
+      var res = await o.call(messages, function (d) { raw += d; var a = stream.partialAnswer(raw); if (a) emit('delta', { answer: a }); });
       raw = res.text != null ? res.text : raw;
       if (res.sources && res.sources.length) sources = res.sources;
-      var breakNow = o.breakMode && (n === 1 || o.breakMode === 'both');
+      var breakNow = o.breakMode && (failures === 0 || o.breakMode === 'both');
       if (breakNow) raw = damage(raw, o.breakMode, ctx);
       var c = schema.check(raw, ctx);
-      attempts.push({ n: n, raw: raw, ok: c.ok, error: c.ok ? '' : c.error, damaged: breakNow ? o.breakMode : '' });
-      if (c.ok) return { ok: true, reply: c.value, sources: sources, attempts: attempts };
-      if (n === 2) break;
+      attempts.push({ n: attempts.length + 1, raw: raw, ok: c.ok, error: c.ok ? '' : c.error, damaged: breakNow ? o.breakMode : '' });
+      if (c.ok) {
+        var wants = c.value.actions.some(function (a) { return a.type === 'look'; });
+        c.value.actions = c.value.actions.filter(function (a) { return a.type !== 'look'; });
+        if (wants && !looked && o.look) {
+          looked = true;
+          emit('look', {});
+          var pic = null;
+          try { pic = await o.look(); } catch (e) { pic = null; }
+          attempts[attempts.length - 1].looked = pic ? 'picture sent' : 'no picture';
+          ask1.content = base + (pic ? WITH_PICTURE : NO_PICTURE);
+          if (pic) ask1.image = pic;
+          continue;
+        }
+        if (!c.value.answer.trim() && !c.value.actions.length && !c.value.moments.length) c.value.answer = 'I couldn\'t make that out.';
+        return { ok: true, reply: c.value, sources: sources, looked: !!ask1.image, attempts: attempts };
+      }
+      if (++failures === 2) break;
       var again = retryMessage(c.error);
-      attempts[0].sent = again;
+      attempts[attempts.length - 1].sent = again;
       emit('retry', { error: c.error });
       messages.push({ role: 'assistant', content: raw || '(empty)' });
       messages.push({ role: 'user', content: again });
     }
-    return { ok: false, sources: [], attempts: attempts, error: 'I couldn\'t answer that. Try again.' };
+    return { ok: false, sources: [], looked: looked, attempts: attempts, error: 'I couldn\'t answer that. Try again.' };
   }
 
   var api = { SYSTEM: SYSTEM, describe: describe, damage: damage, BREAK_MODES: BREAK_MODES, retryMessage: retryMessage, ask: ask };

@@ -209,6 +209,50 @@ const CAPTIONS = JSON.stringify({ events: [
     assert.strictEqual(stub.log[stub.log.length - 1].url, '/api/chat'); assert.strictEqual(await pg.locator('#isa-ask-host .foot').textContent(), 'llama-test:latest');
     step('Ollama: same streaming and check, no key');
 
+
+    // --- seeing the picture
+    await setup({ provider: 'gemini', keys: { gemini: 'k-test' }, bases: { gemini: stub.url }, models: { gemini: 'gemini-3.8-flash' }, inspector: true });
+    await pg.locator('#isa-ask-host button[aria-label="New chat"]').click();
+    const lastReq = () => stub.log[stub.log.length - 1].body.contents;
+    const picOf = (c) => { const m = c.filter((x) => x.parts.some((p) => p.inlineData)); return m.length ? m[m.length - 1].parts.find((p) => p.inlineData).inlineData : null; };
+    const waitAnswer = (t) => pg.waitForFunction((x) => { const r = document.getElementById('isa-ask-host').shadowRoot; return r.querySelector('.view.on').textContent.includes(x) && r.querySelector('button[aria-label="Send"]'); }, t);
+    before = stub.log.length;
+    await input.fill('Who is this?'); await pg.keyboard.press('Enter'); await waitAnswer('I can see colour bars.');
+    assert.strictEqual(stub.log.length - before, 1, 'a plainly visual question sends the frame with the first request');
+    let pic = picOf(lastReq()); assert(pic && pic.mimeType === 'image/jpeg' && pic.data.length > 3000, 'a real JPEG went along');
+    const dims = await pg.evaluate((d) => new Promise((r) => { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const p = x.getImageData(40, i.height >> 1, 1, 1).data; r([i.width, i.height, p[0], p[1], p[2]]); }; i.src = 'data:image/jpeg;base64,' + d; }), pic.data);
+    assert(dims[0] === 1024 && dims[1] === 576 && dims[2] > 200 && dims[3] < 60, 'the picture is the video frame (red bar on the left), 1024 wide: ' + dims);
+    step('"Who is this?": the frame (' + dims[0] + 'x' + dims[1] + ', ' + Math.round(pic.data.length * 0.75 / 1024) + ' KB) goes with the question, 1 request');
+    before = stub.log.length;
+    await input.fill('And the first one?'); await pg.keyboard.press('Enter'); await waitAnswer('Still the colour bars.');
+    assert.strictEqual(lastReq().filter((x) => x.parts.some((p) => p.inlineData)).length, 1); step('a follow-up still has that picture, sent once');
+    await pg.locator('#isa-ask-host button[aria-label="New chat"]').click();
+    before = stub.log.length;
+    await input.fill('Anything odd here?'); await pg.keyboard.press('Enter'); await waitAnswer('I can see colour bars.');
+    assert.strictEqual(stub.log.length - before, 2); assert(!picOf(stub.log[stub.log.length - 2].body.contents) && picOf(lastReq()));
+    assert(!(await pg.locator('#isa-ask-host .view.on').textContent()).includes('look'));
+    step('the model asks to look by itself: frame fetched, asked again, answer shown');
+    assert(!JSON.stringify(await sw.evaluate(() => new Promise((r) => chrome.storage.local.get('isaChats', r)))).includes('/9j/'), 'no picture is written to History');
+    step('pictures stay out of History');
+
+    // --- a video the page may not read (as on Netflix): the picture comes from the tab instead, cut to the video
+    await ctx.route('https://media.example.test/**', (route) => route.fulfill({ status: 200, body: clip, headers: { 'Content-Type': 'video/mp4' } }));
+    const pg2 = await ctx.newPage();
+    await ctx.route('https://www.youtube.com/watch?v=locked', (route) => route.fulfill({ status: 200, body: html.replace(/src="[^"]*clip[^"]*"/, 'src="https://media.example.test/clip.mp4"'), headers: { 'Content-Type': 'text/html' } }));
+    await pg2.goto('https://www.youtube.com/watch?v=locked'); await pg2.bringToFront();
+    await pg2.waitForFunction("document.querySelector('video').readyState>=2"); await pg2.waitForSelector('.isa-ask-btn');
+    await pg2.click('.isa-ask-btn'); await pg2.waitForSelector('#isa-ask-host .panel.open');
+    before = stub.log.length;
+    await pg2.locator('#isa-q').fill('Who is this?'); await pg2.keyboard.press('Enter');
+    await pg2.waitForFunction(() => /colour bars|can't be read/.test(document.getElementById('isa-ask-host').shadowRoot.querySelector('.view.on').textContent));
+    pic = picOf(lastReq());
+    assert(pic, 'the tab picture was used');
+    const d2 = await pg2.evaluate((d) => new Promise((r) => { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const p = x.getImageData(40, i.height >> 1, 1, 1).data, q = x.getImageData(i.width - 60, i.height >> 1, 1, 1).data; r([i.width, i.height, p[0], p[1], p[2], q[0], q[1], q[2]]); }; i.src = 'data:image/jpeg;base64,' + d; }), pic.data);
+    assert(d2[2] > 200 && d2[3] < 60, 'left edge is the red bar: ' + d2); assert(d2[5] < 60 && d2[6] > 150 && d2[7] > 150, 'right edge is the cyan bar, so Isa was hidden for the picture: ' + d2);
+    assert.strictEqual(await pg2.evaluate("document.getElementById('isa-ask-host').style.visibility"), '');
+    step('unreadable video: picture taken from the tab (' + d2[0] + 'x' + d2[1] + '), Isa hidden while it was taken');
+    await pg2.close(); await pg.bringToFront();
+
     // --- full screen: the panel moves into the full screen player and stays usable; Escape closes; fill still works
     await pg.evaluate("document.getElementById('movie_player').requestFullscreen()"); await pg.waitForTimeout(700);
     assert.strictEqual(await pg.evaluate("document.fullscreenElement.contains(document.getElementById('isa-ask-host'))"), true);

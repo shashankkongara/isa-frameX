@@ -19,7 +19,8 @@
     "https://api.anthropic.com/*",
     "https://api.openai.com/*",
     "http://localhost/*",
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "<all_urls>"
   ],
   "action": {
     "default_title": "ISA FrameX Beta",

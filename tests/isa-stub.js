@@ -4,8 +4,15 @@
 // Its answers start with "[Test server]" so they can never be mistaken for a real one.
 const http = require('http');
 
-function replyFor(question, rejectedBefore) {
+function replyFor(question, rejectedBefore, picture, anyPicture) {
   const q = String(question).toLowerCase();
+  const say = (a) => JSON.stringify({ answer: '[Test server] ' + a, moments: [], actions: [], follow_ups: [] });
+  // Questions about the picture: ask to look when none came, describe it when one did.
+  if (/anything odd|who is this|what colou?r/.test(q)) {
+    if (/no picture can be taken/.test(q)) return say('This video\'s picture can\'t be read.');
+    return picture ? say('I can see colour bars.') : JSON.stringify({ answer: '', moments: [], actions: [{ type: 'look', value: 0, text: '' }], follow_ups: [] });
+  }
+  if (/and the first one/.test(q)) return say(anyPicture ? 'Still the colour bars.' : 'I have no picture.');
   const base = { answer: '[Test server] You are 12 minutes in. Tide pools form where rock traps the tide.', moments: [{ seconds: 48, label: 'Tide pools form' }, { seconds: 375, label: 'Limpets return home' }], actions: [], follow_ups: ['What did she just say?'] };
   if (/^pause the video/.test(q)) return JSON.stringify({ answer: '[Test server] Paused.', moments: [], actions: [{ type: 'pause', value: 0, text: '' }], follow_ups: [] });
   if (/go to the part/.test(q)) return JSON.stringify({ answer: '[Test server] Jumped to the limpets.', moments: [], actions: [{ type: 'seek', value: 375, text: '' }], follow_ups: [] });
@@ -31,9 +38,15 @@ function start(port) {
       log.push({ url: req.url, headers: req.headers, body: j });
       const key = req.headers['x-goog-api-key'] || req.headers['x-api-key'] || req.headers.authorization || '';
       if (/bad/.test(key)) { res.writeHead(401, Object.assign({ 'content-type': 'application/json' }, cors)); return res.end(JSON.stringify({ error: { message: 'API key not valid.' } })); }
-      const msgs = j.contents ? j.contents.map((c) => c.parts.map((p) => p.text).join('')) : (j.messages || j.input || []).map((m) => m.content);
-      const all = msgs.join('\n'), last = msgs.filter((m) => /QUESTION\n/.test(m)).pop() || '';
-      const text = replyFor(last.split('QUESTION\n').pop(), /Your reply was rejected/.test(all));
+      // Each message as { text, picture } whatever the provider's shape.
+      const flat = (m) => {
+        if (m.parts) return { text: m.parts.map((p) => p.text || '').join(''), picture: m.parts.some((p) => p.inlineData && p.inlineData.data) };
+        if (Array.isArray(m.content)) return { text: m.content.map((p) => p.text || '').join(''), picture: m.content.some((p) => p.type === 'image' || p.type === 'input_image') };
+        return { text: String(m.content || ''), picture: !!(m.images && m.images.length) };
+      };
+      const msgs = (j.contents || j.messages || j.input || []).map(flat);
+      const all = msgs.map((m) => m.text).join('\n'), last = msgs.filter((m) => /QUESTION\n/.test(m.text)).pop() || { text: '' };
+      const text = replyFor(last.text.split('QUESTION\n').pop(), /Your reply was rejected/.test(all), last.picture, msgs.some((m) => m.picture));
       const parts = chunks(text, 9);
       const write = (s) => new Promise((r) => { res.write(s); setTimeout(r, 12); });
       if (/streamGenerateContent/.test(req.url)) {
