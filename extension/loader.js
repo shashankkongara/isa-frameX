@@ -2,12 +2,16 @@
 (function () {
   'use strict';
   var api = globalThis.browser || globalThis.chrome;
-  function inject() {
-    if (document.documentElement.hasAttribute('data-isa-framex')) return;
+  function add(file, mark) {
+    if (document.documentElement.hasAttribute(mark)) return;
     var s = document.createElement('script');
-    s.src = api.runtime.getURL('page.js');
+    s.src = api.runtime.getURL(file);
     s.onload = function () { s.remove(); };
     (document.head || document.documentElement).appendChild(s);
+  }
+  function inject() {
+    add('page.js', 'data-isa-framex');
+    add('isa/page-isa.js', 'data-isa-ask');
   }
   if (document.documentElement) inject();
   else document.addEventListener('readystatechange', inject, { once: true });

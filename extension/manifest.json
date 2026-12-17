@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "ISA FrameX",
-  "version": "1.5",
-  "description": "Fill the screen on YouTube and Netflix, lock the highest quality, and see live playback details.",
+  "name": "ISA FrameX Beta",
+  "version": "1.6",
+  "description": "Beta: ISA FrameX with Isa, an assistant for what you are watching on YouTube and Netflix.",
   "icons": {
     "48": "icons/icon48.png",
     "128": "icons/icon128.png",
@@ -14,10 +14,15 @@
   "host_permissions": [
     "*://www.netflix.com/*",
     "*://www.youtube.com/*",
-    "*://m.youtube.com/*"
+    "*://m.youtube.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://api.anthropic.com/*",
+    "https://api.openai.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
   ],
   "action": {
-    "default_title": "ISA FrameX",
+    "default_title": "ISA FrameX Beta",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -48,6 +53,18 @@
         "*://m.youtube.com/*"
       ],
       "js": [
+        "isa/page-isa.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://www.netflix.com/*",
+        "*://www.youtube.com/*",
+        "*://m.youtube.com/*"
+      ],
+      "js": [
         "loader.js"
       ],
       "run_at": "document_start"
@@ -62,12 +79,27 @@
         "fill.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://www.netflix.com/*",
+        "*://www.youtube.com/*",
+        "*://m.youtube.com/*"
+      ],
+      "js": [
+        "isa/captions.js",
+        "isa/commands.js", "isa/providers.js",
+        "isa/panel.css.js",
+        "isa/panel.js"
+      ],
+      "run_at": "document_start"
     }
   ],
   "web_accessible_resources": [
     {
       "resources": [
-        "page.js"
+        "page.js",
+        "isa/page-isa.js"
       ],
       "matches": [
         "*://www.netflix.com/*",

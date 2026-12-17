@@ -1,0 +1,226 @@
+// Browser test for Isa with the real extension loaded in Chrome, on the YouTube-style test page, against
+// the stand-in model server. Needs Playwright for Node and clip.mp4 (see docs/DEVELOPMENT.md).
+// Run: node tests/browser/isa.js   (set SHOTS=dir to keep screenshots)
+const path = require('path'), fs = require('fs'), os = require('os'), assert = require('assert');
+const { chromium } = require('playwright');
+const { start } = require('../isa-stub.js');
+const HERE = __dirname, EXT = path.join(HERE, '..', '..', 'extension');
+
+// What YouTube's player offers that Isa uses, on top of the existing test page.
+const PLAYER = `<script>
+(function(){const v=document.querySelector('video'),p=document.getElementById('movie_player');
+ window.__calls=[];window.__siteKeys=[];window.__siteClicks=0;
+ const cap={on:null};
+ Object.assign(p,{getCurrentTime:()=>v.currentTime,getDuration:()=>1450,getVideoData:()=>({video_id:window.__vid||'test',title:'Between the Tides',author:'Low Water Films'}),
+  getPlayerState:()=>v.paused?2:1,getPlaybackRate:()=>v.playbackRate,setPlaybackRate:(r)=>{window.__calls.push('rate '+r);v.playbackRate=r},
+  getVolume:()=>Math.round(v.volume*100),setVolume:(x)=>{window.__calls.push('vol '+x);v.volume=x/100},isMuted:()=>v.muted,mute:()=>{v.muted=true},unMute:()=>{v.muted=false},
+  seekTo:(s)=>{window.__calls.push('seek '+s);window.__pos=s},playVideo:()=>{window.__calls.push('play');v.play()},pauseVideo:()=>{window.__calls.push('pause');v.pause()},
+  getAvailableQualityLevels:()=>['hd720'],getPlaybackQuality:()=>'hd720',
+  getPlayerResponse:()=>({videoDetails:{title:'Between the Tides',author:'Low Water Films',shortDescription:'A film about tide pools.'},
+   captions:{playerCaptionsTracklistRenderer:{captionTracks:[{baseUrl:'/api/timedtext?v=test&lang=en',languageCode:'en',name:{simpleText:'English'}},{baseUrl:'/api/timedtext?v=test&lang=ja',languageCode:'ja',name:{simpleText:'Japanese'}}]}}}),
+  getOption:()=>cap.on||{},setOption:(m,k,val)=>{window.__calls.push('captions '+(val.languageCode||'off'));cap.on=val.languageCode?val:null},loadModule(){} });
+ p.getCurrentTime=()=>window.__pos!=null?window.__pos:758;
+ // The site's own shortcuts and click-to-pause: the panel must keep its typing and clicks away from these.
+ document.addEventListener('keydown',(e)=>window.__siteKeys.push(e.key));
+ window.addEventListener('keydown',(e)=>window.__siteKeys.push('w:'+e.key),true);
+ p.addEventListener('click',()=>{window.__siteClicks++});
+})();
+</script>`;
+const CAPTIONS = JSON.stringify({ events: [
+  { tStartMs: 48000, dDurationMs: 4000, segs: [{ utf8: 'Tide pools form where rock traps the falling tide.' }] },
+  { tStartMs: 375000, dDurationMs: 4000, segs: [{ utf8: 'Limpets graze at high tide.' }] },
+  { tStartMs: 752000, dDurationMs: 4000, segs: [{ utf8: 'A limpet always comes home.' }] },
+  { tStartMs: 900000, dDurationMs: 4000, segs: [{ utf8: 'The anemone is waiting.' }] }] });
+
+(async () => {
+  const stub = await start(0);
+  const html = fs.readFileSync(path.join(HERE, 'youtube.html'), 'utf8').replace('</body>', PLAYER + '</body>');
+  const clip = fs.readFileSync(path.join(HERE, 'clip.mp4'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'isa-test-'));
+  const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, viewport: { width: 1280, height: 800 },
+    args: ['--disable-extensions-except=' + EXT, '--load-extension=' + EXT, '--autoplay-policy=no-user-gesture-required', '--proxy-bypass-list=<-loopback>', '--no-proxy-server'] });
+  let failed = false;
+  const step = (name) => console.log('ok  ' + name);
+  try {
+    await ctx.route('https://www.youtube.com/**', (route) => {
+      const u = route.request().url();
+      if (u.includes('/clip')) return route.fulfill({ status: 200, body: clip, headers: { 'Content-Type': 'video/mp4' } });
+      if (u.includes('/api/timedtext')) return route.fulfill({ status: 200, body: CAPTIONS, headers: { 'Content-Type': 'application/json' } });
+      return route.fulfill({ status: 200, body: html, headers: { 'Content-Type': 'text/html' } });
+    });
+    let sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+    const setup = (s) => sw.evaluate((x) => new Promise((r) => chrome.storage.local.set({ isaSettings: x }, r)), s);
+    await setup({ provider: 'gemini', keys: { gemini: 'k-test' }, bases: { gemini: stub.url }, models: { gemini: 'gemini-3.8-flash' }, inspector: true, search: true });
+    const pg = await ctx.newPage();
+    const errors = []; pg.on('pageerror', (e) => errors.push(String(e)));
+    await pg.goto('https://www.youtube.com/watch?v=test');
+    await pg.waitForFunction("document.querySelector('video').readyState>=2");
+    await pg.waitForSelector('.isa-framex-btn'); await pg.waitForSelector('.isa-ask-btn');
+
+    // --- the button: same box as the FrameX and full screen buttons, in order Isa, FrameX, full screen
+    const row = await pg.evaluate(() => [...document.querySelector('.ytp-right-controls').children].map((b) => ({ c: b.className, w: b.offsetWidth, h: b.offsetHeight, x: Math.round(b.getBoundingClientRect().left) })));
+    const i = row.findIndex((b) => /isa-ask-btn/.test(b.c));
+    assert(/isa-framex-btn/.test(row[i + 1].c) && /ytp-fullscreen-button/.test(row[i + 2].c) && !/isa-framex-btn/.test(row[i + 2].c), 'order: Isa, FrameX, full screen');
+    assert(row[i].w === row[i + 1].w && row[i].h === row[i + 1].h && row[i].w === row[i + 2].w, 'same box size');
+    assert(row[i + 1].x - row[i].x === row[i + 2].x - row[i + 1].x, 'even spacing');
+    assert(!/ytp-fullscreen-button|isa-framex-btn/.test(row[i].c), 'never mistaken for the site\'s or FrameX\'s button');
+    assert.strictEqual(await pg.evaluate("document.querySelectorAll('.isa-framex-btn').length"), 1);
+    step('button sits before FrameX, same size, even spacing: ' + JSON.stringify(row.slice(i).map((b) => [b.x, b.w])));
+
+    // --- panel starts closed; the button opens it inside the player
+    const panel = pg.locator('#isa-ask-host .panel');
+    assert.strictEqual(await pg.evaluate("!!document.getElementById('isa-ask-host')"), false, 'nothing on the page until it is opened');
+    await pg.click('.isa-ask-btn'); await pg.waitForSelector('#isa-ask-host .panel.open'); await pg.waitForTimeout(600);
+    const box = await panel.boundingBox(), pl = await pg.locator('#movie_player').boundingBox();
+    assert(box.x >= pl.x && box.x + box.width <= pl.x + pl.width + 1 && box.y >= pl.y && box.y + box.height <= pl.y + pl.height - 40, 'panel inside the player, above the control bar');
+    assert(await panel.evaluate((n) => n.classList.contains('empty')));
+    assert.strictEqual(await pg.locator('#isa-ask-host .chip').count(), 3);
+    if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'isa-1-empty.png') });
+    step('panel opens inside the player with the orb and three chips');
+
+    // --- typing stays in the panel: the site sees no keys, and FrameX's + / - zoom does not fire
+    const input = pg.locator('#isa-q');
+    await input.click(); await pg.keyboard.type('k f + - 1 space'); await pg.keyboard.press('Space');
+    assert.strictEqual(await input.inputValue(), 'k f + - 1 space ');
+    assert.deepStrictEqual(await pg.evaluate('window.__siteKeys'), [], 'no key reached the site');
+    assert.strictEqual(await pg.evaluate("document.querySelector('.isa-framex-btn').classList.contains('isa-on')"), false, '+ did not zoom');
+    await input.fill('');
+    const clicks0 = await pg.evaluate('window.__siteClicks');
+    await pg.locator('#isa-ask-host .orb').click({ force: true });
+    assert.strictEqual(await pg.evaluate('window.__siteClicks'), clicks0);
+    step('typing and clicks in the panel never reach the player');
+
+    // --- a question: streamed, checked, shown with moments, sources collapsed, model name
+    const answerText = () => pg.evaluate(() => [...document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.view.on .a .a')].pop().textContent);
+    await input.fill('Catch me up'); await pg.keyboard.press('Enter');
+    const partial = [];
+    for (let k = 0; k < 60; k++) { const t = await answerText(); if (t) partial.push(t.length); if (await pg.locator('#isa-ask-host .foot').count()) break; await pg.waitForTimeout(15); }
+    await pg.waitForSelector('#isa-ask-host .foot');
+    assert(new Set(partial).size >= 3, 'the answer grew while it arrived: ' + [...new Set(partial)].join(','));
+    assert.strictEqual(await answerText(), '[Test server] You are 12 minutes in. Tide pools form where rock traps the tide.');
+    assert.deepStrictEqual(await pg.locator('#isa-ask-host .moment').allTextContents(), ['Tide pools form0:48', 'Limpets return home6:15']);
+    assert.strictEqual(await pg.locator('#isa-ask-host .foot').textContent(), 'Sources \u25b8Gemini 3.8 Flash');
+    assert.strictEqual(await pg.locator('#isa-ask-host .sources').isVisible(), false);
+    const sent = stub.log[stub.log.length - 1].body, said = sent.contents[sent.contents.length - 1].parts[0].text;
+    assert(/Site: YouTube/.test(said) && /Title: Between the Tides/.test(said) && /Channel: Low Water Films/.test(said) && /Length: 1450 seconds/.test(said), said.slice(0, 300));
+    assert(/\[752\] A limpet always comes home\./.test(said) && /THE VIEWER IS HERE \(758 seconds/.test(said) && /Caption languages offered: English, Japanese/.test(said));
+    assert.deepStrictEqual(sent.generationConfig.responseJsonSchema.required, ['answer', 'moments', 'actions', 'follow_ups']);
+    assert.strictEqual(stub.log.length, 1);
+    if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'isa-2-answer.png') });
+    step('question: streamed in ' + new Set(partial).size + ' visible steps, 1 request, title + captions + position sent, schema sent');
+
+    // --- a time chip seeks; a follow-up chip is offered
+    await pg.locator('#isa-ask-host .moment').nth(1).click(); await pg.waitForTimeout(200);
+    assert((await pg.evaluate('window.__calls')).includes('seek 375'));
+    assert.deepStrictEqual(await pg.locator('#isa-ask-host .chip').allTextContents(), ['What did she just say?']);
+    step('clicking a moment seeks the player');
+
+    // --- actions from a checked reply are carried out
+    await input.fill('Pause the video please'); await pg.keyboard.press('Enter');
+    await pg.waitForFunction("window.__calls.includes('pause')"); await pg.waitForSelector('#isa-ask-host .foot >> nth=1');
+    step('a reply\'s action (pause) is carried out');
+
+    // --- quick commands act at once, with no request to the model
+    const n0 = stub.log.length;
+    const said2 = (t) => pg.waitForFunction((x) => document.getElementById('isa-ask-host').shadowRoot.querySelector('.view.on').textContent.includes(x), t);
+    for (const [q, want, say] of [['2x', 'rate 2', 'Speed 2x.'], ['go to 6:16', 'seek 376', 'Jumped to 6:16.'], ['english subs', 'captions en', 'Subtitles: english.'], ['vol 50', 'vol 50', 'Volume 50%.']]) {
+      await input.fill(q); await pg.keyboard.press('Enter'); await pg.waitForFunction((w) => window.__calls.includes(w), want); await said2(say);
+    }
+    await input.fill('fill'); await pg.keyboard.press('Enter');
+    await pg.waitForFunction("document.querySelector('.isa-framex-btn').classList.contains('isa-on')"); await said2('Filling the screen.');
+    await input.fill('fill off'); await pg.keyboard.press('Enter');
+    await pg.waitForFunction("!document.querySelector('.isa-framex-btn').classList.contains('isa-on')"); await said2('Back to the original size.');
+    assert.strictEqual(stub.log.length, n0, 'no model request for quick commands');
+    step('quick commands (2x, go to 6:16, english subs, vol 50, fill, fill off): done with 0 requests');
+
+    // --- point 4: break the next reply -> rejected, retried once with the error, second reply used
+    const inspect = async (mode) => {
+      await pg.locator('#isa-ask-host button[aria-label="Reply inspector"]').click();
+      await pg.locator('#isa-break').selectOption(mode);
+      await pg.locator('#isa-ask-host button[aria-label="Reply inspector"]').click();
+    };
+    for (const [mode, re] of [['cut', /not valid JSON/], ['no_answer', /missing the required field "answer"/], ['seconds_text', /seconds must be a number, but it is string/], ['bad_action', /"rewind_fast", which is not an allowed action/], ['past_end', /past the end of the video/]]) {
+      const before = stub.log.length, calls = (await pg.evaluate('window.__calls')).length;
+      await inspect(mode);
+      await input.fill(mode === 'bad_action' ? 'Pause the video please' : 'Catch me up'); await pg.keyboard.press('Enter');
+      const feet = await pg.locator('#isa-ask-host .foot').count();
+      await pg.waitForFunction((n) => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.foot').length > n, feet);
+      assert.strictEqual(stub.log.length - before, 2, mode + ': exactly two requests');
+      const retry = stub.log[stub.log.length - 1].body.contents, lastMsg = retry[retry.length - 1].parts[0].text;
+      assert(/Your reply was rejected/.test(lastMsg) && re.test(lastMsg), mode + ': the retry carries the error: ' + lastMsg.slice(0, 160));
+      assert.strictEqual(retry[retry.length - 2].role, 'model');
+      const txt = await answerText(); assert(/^\[Test server\]/.test(txt) && !/\[Test server\].*\[Test server\]/.test(txt), mode + ': one answer, shown once');
+      if (mode === 'bad_action') assert.strictEqual((await pg.evaluate('window.__calls')).slice(calls).filter((c) => c === 'pause').length, 1, 'the player acted once, on the accepted reply only');
+      console.log('    ' + mode + ' -> "' + lastMsg.slice(lastMsg.indexOf('problem: ') + 9, lastMsg.indexOf('problem: ') + 79) + '..."');
+    }
+    step('each broken reply: rejected, 1 retry with the error text, the retry\'s answer shown once');
+
+    // --- the inspector shows both attempts
+    await pg.locator('#isa-ask-host button[aria-label="Reply inspector"]').click();
+    const pills = await pg.locator('#isa-ask-host .try').first().locator('xpath=..').locator('.pill').allTextContents();
+    assert.deepStrictEqual(pills.slice(0, 2), ['rejected', 'valid']);
+    assert(/Sent back to the model:/.test(await pg.locator('#isa-ask-host .try').first().textContent()));
+    if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'isa-3-inspector.png') });
+    await pg.locator('#isa-ask-host button[aria-label="Reply inspector"]').click();
+    step('Reply inspector lists attempt 1 rejected, what was sent back, attempt 2 valid');
+
+    // --- both attempts fail: two requests, an apology, nothing done
+    let before = stub.log.length, calls = (await pg.evaluate('window.__calls')).length;
+    await inspect('both'); await input.fill('Pause the video please'); await pg.keyboard.press('Enter');
+    await pg.waitForFunction(() => /couldn't answer/.test([...document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.view.on .a .a')].pop().textContent));
+    await pg.waitForTimeout(400);
+    assert.strictEqual(stub.log.length - before, 2, 'two requests, no third');
+    assert.strictEqual((await pg.evaluate('window.__calls')).length, calls, 'the player was not touched');
+    step('both attempts fail: 2 requests, "I couldn\'t answer that. Try again.", player untouched');
+
+    // --- a model that gets it wrong by itself (no switch)
+    before = stub.log.length;
+    await input.fill('Please get it wrong first'); await pg.keyboard.press('Enter');
+    const feet2 = await pg.locator('#isa-ask-host .foot').count();
+    await pg.waitForFunction((n) => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.foot').length > n, feet2);
+    assert.strictEqual(stub.log.length - before, 2); step('a reply that is wrong on its own is retried the same way');
+
+    // --- settings: the key is never shown; history keeps the chat
+    await pg.locator('#isa-ask-host button[aria-label="Settings"]').click();
+    assert.strictEqual(await pg.locator('#isa-key').inputValue(), '');
+    assert.strictEqual(await pg.locator('#isa-key').getAttribute('placeholder'), '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022test');
+    assert(!(await pg.evaluate("document.getElementById('isa-ask-host').shadowRoot.innerHTML")).includes('k-test'), 'the key is nowhere in the page');
+    await pg.waitForFunction("[...document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('#isa-model option')].some(o=>o.value==='gemini-test-stub')");
+    if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'isa-4-settings.png') });
+    await pg.locator('#isa-ask-host button[aria-label="History"]').click(); await pg.waitForSelector('#isa-ask-host .chat');
+    assert.deepStrictEqual(await pg.locator('#isa-ask-host .chat').first().allInnerTexts(), ['Between the Tides\nCatch me up']);
+    await pg.locator('#isa-hsearch').fill('zzzz'); await pg.waitForFunction("document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.chat').length===0");
+    if (process.env.SHOTS) { await pg.locator('#isa-hsearch').fill(''); await pg.waitForSelector('#isa-ask-host .chat'); await pg.screenshot({ path: path.join(process.env.SHOTS, 'isa-5-history.png') }); }
+    step('settings show only the last four characters of the key; history lists and searches the chat');
+
+    // --- no key: says so and opens settings, no request
+    await setup({ provider: 'gemini', keys: {}, bases: { gemini: stub.url }, inspector: true });
+    await pg.locator('#isa-ask-host button[aria-label="New chat"]').click();
+    before = stub.log.length; await input.fill('Catch me up'); await pg.keyboard.press('Enter');
+    await pg.waitForSelector('#isa-key'); assert.strictEqual(stub.log.length, before); step('without a key: opens Settings, sends nothing');
+    await setup({ provider: 'gemini', keys: { gemini: 'bad-key' }, bases: { gemini: stub.url } });
+    await pg.locator('#isa-ask-host button[aria-label="Settings"]').click(); await input.fill('Catch me up'); await pg.keyboard.press('Enter');
+    await pg.waitForFunction(() => /key was not accepted/.test(document.getElementById('isa-ask-host').shadowRoot.querySelector('.view.on').textContent)); step('a wrong key says "The Gemini key was not accepted."');
+
+    // --- Ollama through the same path
+    await setup({ provider: 'ollama', keys: {}, bases: { ollama: stub.url }, models: { ollama: 'llama-test:latest' }, inspector: true });
+    await pg.locator('#isa-ask-host button[aria-label="New chat"]').click();
+    await input.fill('Catch me up'); await pg.keyboard.press('Enter'); await pg.waitForSelector('#isa-ask-host .foot');
+    assert.strictEqual(stub.log[stub.log.length - 1].url, '/api/chat'); assert.strictEqual(await pg.locator('#isa-ask-host .foot').textContent(), 'llama-test:latest');
+    step('Ollama: same streaming and check, no key');
+
+    // --- full screen: the panel moves into the full screen player and stays usable; Escape closes; fill still works
+    await pg.evaluate("document.getElementById('movie_player').requestFullscreen()"); await pg.waitForTimeout(700);
+    assert.strictEqual(await pg.evaluate("document.fullscreenElement.contains(document.getElementById('isa-ask-host'))"), true);
+    const fb = await panel.boundingBox(); assert(fb.x + fb.width <= 1280 && fb.width > 300 && fb.height > 400);
+    await pg.evaluate('document.exitFullscreen()'); await pg.waitForTimeout(500);
+    await input.click(); await pg.keyboard.press('Escape'); await pg.waitForFunction("!document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('open')");
+    await pg.keyboard.press('Alt+Shift+KeyI'); await pg.waitForSelector('#isa-ask-host .panel.open'); await pg.keyboard.press('Alt+Shift+KeyI');
+    await pg.click('.isa-framex-btn'); await pg.waitForFunction("document.querySelector('.isa-framex-btn').classList.contains('isa-on')"); await pg.click('.isa-framex-btn');
+    assert.deepStrictEqual(errors, [], 'no page errors');
+    step('full screen keeps the panel; Escape and Option+Shift+I close and open it; fill button still works');
+    console.log('PASS');
+  } catch (e) { failed = true; console.error('FAIL', e); try { const p = ctx.pages()[ctx.pages().length - 1]; await p.screenshot({ path: '/tmp/isa-fail.png' }); } catch (x) { /* no page */ } }
+  await ctx.close(); stub.server.close(); fs.rmSync(dir, { recursive: true, force: true });
+  process.exit(failed ? 1 : 0);
+})();

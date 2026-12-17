@@ -1,0 +1,63 @@
+// A stand-in for the model providers, so Isa can be tested without a key. It speaks enough of the Gemini,
+// Ollama, Claude and OpenAI streaming formats to answer, and keeps a log of what it was sent.
+// Run alone: node tests/isa-stub.js [port]   (then point a provider at http://127.0.0.1:8765)
+// Its answers start with "[Test server]" so they can never be mistaken for a real one.
+const http = require('http');
+
+function replyFor(question, rejectedBefore) {
+  const q = String(question).toLowerCase();
+  const base = { answer: '[Test server] You are 12 minutes in. Tide pools form where rock traps the tide.', moments: [{ seconds: 48, label: 'Tide pools form' }, { seconds: 375, label: 'Limpets return home' }], actions: [], follow_ups: ['What did she just say?'] };
+  if (/^pause the video/.test(q)) return JSON.stringify({ answer: '[Test server] Paused.', moments: [], actions: [{ type: 'pause', value: 0, text: '' }], follow_ups: [] });
+  if (/go to the part/.test(q)) return JSON.stringify({ answer: '[Test server] Jumped to the limpets.', moments: [], actions: [{ type: 'seek', value: 375, text: '' }], follow_ups: [] });
+  // A model that gets the format wrong on its own the first time, and right after being told.
+  if (/get it wrong/.test(q) && !rejectedBefore) return 'Sure! ' + JSON.stringify(base);
+  return JSON.stringify(base);
+}
+function chunks(s, n) { const out = []; for (let i = 0; i < s.length; i += n) out.push(s.slice(i, i + n)); return out; }
+
+function start(port) {
+  const log = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', async () => {
+      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+      if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+      if (req.url === '/_log') { res.writeHead(200, Object.assign({ 'content-type': 'application/json' }, cors)); return res.end(JSON.stringify(log)); }
+      if (req.url === '/_reset') { log.length = 0; res.writeHead(200, cors); return res.end('ok'); }
+      if (req.method === 'GET' && /^\/v1beta\/models/.test(req.url)) { res.writeHead(200, Object.assign({ 'content-type': 'application/json' }, cors)); return res.end(JSON.stringify({ models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-test-stub', supportedGenerationMethods: ['generateContent'] }] })); }
+      if (req.method === 'GET' && req.url === '/api/tags') { res.writeHead(200, Object.assign({ 'content-type': 'application/json' }, cors)); return res.end(JSON.stringify({ models: [{ name: 'llama-test:latest' }] })); }
+      let j = {}; try { j = JSON.parse(body || '{}'); } catch (e) { /* logged as text */ }
+      log.push({ url: req.url, headers: req.headers, body: j });
+      const key = req.headers['x-goog-api-key'] || req.headers['x-api-key'] || req.headers.authorization || '';
+      if (/bad/.test(key)) { res.writeHead(401, Object.assign({ 'content-type': 'application/json' }, cors)); return res.end(JSON.stringify({ error: { message: 'API key not valid.' } })); }
+      const msgs = j.contents ? j.contents.map((c) => c.parts.map((p) => p.text).join('')) : (j.messages || j.input || []).map((m) => m.content);
+      const all = msgs.join('\n'), last = msgs.filter((m) => /QUESTION\n/.test(m)).pop() || '';
+      const text = replyFor(last.split('QUESTION\n').pop(), /Your reply was rejected/.test(all));
+      const parts = chunks(text, 9);
+      const write = (s) => new Promise((r) => { res.write(s); setTimeout(r, 12); });
+      if (/streamGenerateContent/.test(req.url)) {
+        res.writeHead(200, Object.assign({ 'content-type': 'text/event-stream' }, cors));
+        for (const p of parts) await write('data: ' + JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: p }] } }] }) + '\r\n\r\n');
+        await write('data: ' + JSON.stringify({ candidates: [{ finishReason: 'STOP', groundingMetadata: j.tools ? { groundingChunks: [{ web: { uri: 'https://example.org/tide-pools', title: 'Tide pools' } }] } : undefined }] }) + '\r\n\r\n');
+      } else if (req.url === '/api/chat') {
+        res.writeHead(200, Object.assign({ 'content-type': 'application/x-ndjson' }, cors));
+        for (const p of parts) await write(JSON.stringify({ message: { role: 'assistant', content: p }, done: false }) + '\n');
+        await write(JSON.stringify({ message: { role: 'assistant', content: '' }, done: true }) + '\n');
+      } else if (req.url === '/v1/messages') {
+        res.writeHead(200, Object.assign({ 'content-type': 'text/event-stream' }, cors));
+        await write('event: message_start\ndata: {"type":"message_start"}\n\n');
+        for (const p of parts) await write('event: content_block_delta\ndata: ' + JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } }) + '\n\n');
+        await write('event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n');
+      } else if (req.url === '/v1/responses') {
+        res.writeHead(200, Object.assign({ 'content-type': 'text/event-stream' }, cors));
+        for (const p of parts) await write('event: response.output_text.delta\ndata: ' + JSON.stringify({ type: 'response.output_text.delta', delta: p }) + '\n\n');
+        await write('event: response.completed\ndata: {"type":"response.completed"}\n\n');
+      } else { res.writeHead(404, cors); }
+      res.end();
+    });
+  });
+  return new Promise((resolve) => server.listen(port || 0, '127.0.0.1', () => resolve({ server, log, port: server.address().port, url: 'http://127.0.0.1:' + server.address().port })));
+}
+module.exports = { start, replyFor };
+if (require.main === module) start(Number(process.argv[2]) || 8765).then((s) => console.log('Isa test server on ' + s.url));

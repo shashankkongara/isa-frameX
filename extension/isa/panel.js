@@ -1,0 +1,596 @@
+// Isa: the panel on the player. A sparkle button next to the ISA FrameX button opens it. It gathers what
+// is playing, sends the question to the background worker, shows the answer while it arrives, and
+// carries out the player actions of a reply once the reply has passed its check.
+(function () {
+  'use strict';
+  if (window.top !== window || window.__isaAskPanel) return;
+  window.__isaAskPanel = true;
+  var api = globalThis.browser || globalThis.chrome, ISA = globalThis.ISA;
+  var SVG = 'http://www.w3.org/2000/svg';
+
+  var host = null, shadow = null, ui = {}, isOpen = false, view = 'chat';
+  var settings = null, port = null, busy = null, askSeq = 0;
+  var chat = newChat(), videoKey = '', capCache = { key: '', lines: [], lang: '' };
+  var inspected = [], breakNext = '';
+
+  function newChat() { return { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), videoId: '', site: '', title: '', when: Date.now(), turns: [] }; }
+
+  // ---------- keys typed in the panel never reach the site's player ----------
+  // Registered before any of the site's own scripts run, so it is first in line. The key still types
+  // into the field (that is the browser's own doing); only the site's shortcuts are kept from seeing it.
+  ['keydown', 'keyup', 'keypress'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      if (type === 'keydown' && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyI' && findVideo()) {
+        e.preventDefault(); e.stopImmediatePropagation(); toggle(); return;
+      }
+      if (!host || !isOpen || !e.composedPath || e.composedPath().indexOf(host) === -1) return;
+      e.stopImmediatePropagation();
+      if (type === 'keydown') onKey(e);
+    }, true);
+  });
+
+  // ---------- small helpers ----------
+  function h(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+  function icon(paths, fill) {
+    var s = document.createElementNS(SVG, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
+    s.setAttribute('fill', fill ? 'currentColor' : 'none');
+    if (!fill) { s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); }
+    paths.forEach(function (d) { var p = document.createElementNS(SVG, 'path'); p.setAttribute('d', d); s.appendChild(p); });
+    return s;
+  }
+  var SPARK = ['M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9L11 3z', 'M18.5 14l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9.9-2.6z'];
+  function iconBtn(label, paths, onClick) {
+    var b = h('button', 'ib'); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label;
+    b.appendChild(icon(paths)); b.addEventListener('click', onClick); return b;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function findVideo() {
+    var best = null, area = 0;
+    document.querySelectorAll('video').forEach(function (v) { var a = v.offsetWidth * v.offsetHeight; if (a > area && v.offsetWidth >= 200) { best = v; area = a; } });
+    return best;
+  }
+  function send(msg) {
+    return new Promise(function (resolve) {
+      try {
+        var p = api.runtime.sendMessage(msg, function (r) { void api.runtime.lastError; if (!p || !p.then) resolve(r); });
+        if (p && p.then) p.then(resolve, function () { resolve(null); });
+      } catch (e) { resolve(null); }
+    });
+  }
+  var reqId = 0;
+  function pageReq(cmd, arg, wait) {
+    return new Promise(function (resolve) {
+      var id = 'q' + (++reqId), timer = setTimeout(function () { removeEventListener('message', on); resolve(null); }, wait || 3000);
+      function on(e) {
+        var m = e.data;
+        if (e.source !== window || !m || m.isaAsk !== 'res' || m.id !== id) return;
+        clearTimeout(timer); removeEventListener('message', on); resolve(m.data);
+      }
+      addEventListener('message', on);
+      postMessage({ isaAsk: 'req', id: id, cmd: cmd, arg: arg }, location.origin);
+    });
+  }
+  function store(get, value) {
+    return new Promise(function (resolve) {
+      try {
+        if (get) { var p = api.storage.local.get('isaChats', function (o) { if (!p || !p.then) resolve((o && o.isaChats) || []); }); if (p && p.then) p.then(function (o) { resolve((o && o.isaChats) || []); }, function () { resolve([]); }); }
+        else { api.storage.local.set({ isaChats: value }); resolve(); }
+      } catch (e) { resolve(get ? [] : undefined); }
+    });
+  }
+
+  // ---------- the panel ----------
+  function build() {
+    if (host) return;
+    host = h('div'); host.id = 'isa-ask-host';
+    shadow = host.attachShadow({ mode: 'open' });
+    var st = h('style'); st.textContent = ISA.css; shadow.appendChild(st);
+    var panel = ui.panel = h('div', 'panel empty'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Isa');
+
+    var head = h('div', 'head');
+    head.appendChild(h('div', 'brand', 'Isa'));
+    head.appendChild(h('div', 'grow'));
+    ui.bInspect = iconBtn('Reply inspector', ['M9 4H8a2 2 0 0 0-2 2v3a2 2 0 0 1-2 2 2 2 0 0 1 2 2v3a2 2 0 0 0 2 2h1', 'M15 4h1a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2 2 2 0 0 0-2 2v3a2 2 0 0 1-2 2h-1'], function () { show(view === 'inspect' ? 'chat' : 'inspect'); });
+    ui.bNew = iconBtn('New chat', ['M12 5v14', 'M5 12h14'], function () { startNewChat(); show('chat'); focusInput(); });
+    ui.bHistory = iconBtn('History', ['M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z', 'M12 8v4l3 2'], function () { show(view === 'history' ? 'chat' : 'history'); });
+    ui.bSettings = iconBtn('Settings', ['M4 7h10', 'M18 7h2', 'M4 17h2', 'M10 17h10', 'M16 5v4', 'M8 15v4'], function () { show(view === 'settings' ? 'chat' : 'settings'); });
+    ui.bClose = iconBtn('Close', ['M6 6l12 12', 'M18 6L6 18'], function () { setOpen(false); });
+    [ui.bInspect, ui.bNew, ui.bHistory, ui.bSettings, ui.bClose].forEach(function (b) { head.appendChild(b); });
+    panel.appendChild(head);
+
+    var ow = h('div', 'orbwrap'), orb = h('div', 'orb');
+    orb.appendChild(h('div', 'rib a')); orb.appendChild(h('div', 'rib b')); orb.appendChild(h('div', 'shine'));
+    ow.appendChild(orb); ow.appendChild(h('div', 'hello', 'Ask about what you\'re watching'));
+    panel.appendChild(ow);
+
+    ui.vChat = h('div', 'view on'); ui.vChat.setAttribute('aria-live', 'polite');
+    ui.vHistory = h('div', 'view'); ui.vSettings = h('div', 'view'); ui.vInspect = h('div', 'view');
+    [ui.vChat, ui.vHistory, ui.vSettings, ui.vInspect].forEach(function (v) { panel.appendChild(v); });
+
+    ui.chips = h('div', 'chips'); panel.appendChild(ui.chips);
+    var bar = ui.bar = h('div', 'bar');
+    ui.input = h('input'); ui.input.type = 'text'; ui.input.id = 'isa-q'; ui.input.placeholder = 'Ask Isa'; ui.input.autocomplete = 'off';
+    ui.input.setAttribute('aria-label', 'Ask Isa'); ui.input.maxLength = 2000;
+    ui.send = h('button', 'send'); ui.send.type = 'button';
+    ui.send.addEventListener('click', function () { if (busy) stop(); else submit(); });
+    bar.appendChild(ui.input); bar.appendChild(ui.send);
+    panel.appendChild(bar);
+    setSendIcon(false);
+
+    shadow.appendChild(panel);
+    // Clicks and scrolling in the panel are the panel's own: the player underneath must not pause or seek.
+    ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'wheel', 'contextmenu', 'touchstart', 'touchend'].forEach(function (t) {
+      host.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
+    });
+    renderChips();
+  }
+  function setSendIcon(stopIcon) {
+    clear(ui.send);
+    ui.send.setAttribute('aria-label', stopIcon ? 'Stop' : 'Send');
+    ui.send.appendChild(stopIcon ? icon(['M7 7h10v10H7z'], true) : icon(['M12 19V5', 'M6 11l6-6 6 6']));
+  }
+  function focusInput() { if (ui.input && view === 'chat') setTimeout(function () { try { ui.input.focus({ preventScroll: true }); } catch (e) { ui.input.focus(); } }, 30); }
+
+  function mount() {
+    var parent = document.fullscreenElement || document.webkitFullscreenElement || document.documentElement;
+    if (parent.tagName === 'VIDEO') parent = document.documentElement;
+    if (host.parentNode !== parent) parent.appendChild(host);
+  }
+  function playerRect() {
+    var fs = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fs) return { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    var box = document.getElementById('movie_player');
+    if (!box && /netflix\.com$/.test(location.hostname)) return { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    var r = (box || findVideo() || document.documentElement).getBoundingClientRect();
+    return { left: Math.max(0, r.left), top: Math.max(0, r.top), right: Math.min(innerWidth, r.right), bottom: Math.min(innerHeight, r.bottom) };
+  }
+  function place() {
+    if (!host || !isOpen) return;
+    var r = playerRect(), w = r.right - r.left, hgt = r.bottom - r.top;
+    var gap = w < 560 ? 8 : 16, bottomGap = hgt < 460 ? 56 : 84;
+    var pw = Math.min(372, Math.max(260, w - gap * 2));
+    var ph = Math.max(260, hgt - gap - bottomGap);
+    var top = r.top + gap;
+    // A player scrolled partly out of view: keep the panel on screen.
+    if (top + ph > innerHeight - 8) ph = Math.max(220, innerHeight - 8 - top);
+    var s = ui.panel.style;
+    s.width = pw + 'px'; s.height = ph + 'px'; s.top = top + 'px'; s.left = Math.max(8, r.right - gap - pw) + 'px';
+    ui.panel.classList.toggle('small', ph < 420);
+  }
+  var placeTimer = 0;
+  function setOpen(on) {
+    build();
+    isOpen = on;
+    if (on) { mount(); place(); refreshSettings(); checkVideo(); }
+    // The class goes on a frame later so the slide-in has a starting point.
+    requestAnimationFrame(function () { ui.panel.classList.toggle('open', on); });
+    clearInterval(placeTimer);
+    if (on) { placeTimer = setInterval(function () { place(); checkVideo(); }, 500); focusInput(); }
+    if (btn) btn.classList.toggle('isa-ask-on', on);
+    if (btn) btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  function toggle() { setOpen(!isOpen); }
+  addEventListener('resize', place);
+  addEventListener('scroll', place, true);
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (t) {
+    document.addEventListener(t, function () { if (host && isOpen) { mount(); setTimeout(place, 60); setTimeout(place, 300); } });
+  });
+
+  function show(v) {
+    view = v;
+    ui.vChat.classList.toggle('on', v === 'chat'); ui.vHistory.classList.toggle('on', v === 'history');
+    ui.vSettings.classList.toggle('on', v === 'settings'); ui.vInspect.classList.toggle('on', v === 'inspect');
+    ui.bHistory.classList.toggle('on', v === 'history'); ui.bSettings.classList.toggle('on', v === 'settings'); ui.bInspect.classList.toggle('on', v === 'inspect');
+    ui.bar.style.display = v === 'chat' ? '' : 'none';
+    ui.chips.style.display = v === 'chat' ? '' : 'none';
+    ui.panel.classList.toggle('empty', v === 'chat' && !chat.turns.length && !busy);
+    if (v === 'history') renderHistory();
+    if (v === 'settings') renderSettings();
+    if (v === 'inspect') renderInspect();
+    if (v === 'chat') focusInput();
+  }
+  function orbState(s) { ui.panel.classList.toggle('think', s === 'think'); ui.panel.classList.toggle('speak', s === 'speak'); }
+
+  // ---------- settings ----------
+  function refreshSettings() {
+    return send({ isa: 'settings' }).then(function (s) {
+      if (!s) return;
+      settings = s;
+      if (ui.bInspect) ui.bInspect.style.display = s.inspector ? '' : 'none';
+      if (view === 'settings') renderSettings();
+    });
+  }
+  function patch(p) { return send({ isa: 'set', patch: p }).then(function (s) { if (s) { settings = s; ui.bInspect.style.display = s.inspector ? '' : 'none'; } renderSettings(); }); }
+  function row(label, control) { var r = h('div', 'row'); r.appendChild(h('div', '', label)); r.appendChild(control); return r; }
+  function switchRow(label, on, onChange) {
+    var b = h('button', 'sw' + (on ? ' on' : '')); b.type = 'button'; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on ? 'true' : 'false'); b.setAttribute('aria-label', label);
+    b.appendChild(h('i')); b.addEventListener('click', function () { onChange(!on); });
+    return row(label, b);
+  }
+  var modelLists = {};
+  function renderSettings() {
+    var v = ui.vSettings; clear(v);
+    if (!settings) { v.appendChild(h('div', 'note', 'Loading')); return; }
+    var seg = h('div', 'seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Provider');
+    Object.keys(settings.providers).forEach(function (p) {
+      var b = h('button', p === settings.provider ? 'on' : '', settings.providers[p].name); b.type = 'button';
+      b.addEventListener('click', function () { patch({ provider: p }); }); seg.appendChild(b);
+    });
+    v.appendChild(seg);
+    var prov = settings.providers[settings.provider], g = h('div', 'group');
+    var sel = h('select'); sel.id = 'isa-model'; sel.setAttribute('aria-label', 'Model');
+    var current = settings.models[settings.provider] || '';
+    function fill(list) {
+      clear(sel);
+      var all = list.slice(); if (current && all.indexOf(current) === -1) all.unshift(current);
+      if (!all.length) { var o0 = h('option', '', settings.provider === 'ollama' ? 'No models found' : 'No models'); o0.value = ''; sel.appendChild(o0); }
+      all.forEach(function (m) { var o = h('option', '', ISA.providers.displayName(m)); o.value = m; if (m === current) o.selected = true; sel.appendChild(o); });
+      if (!current && all.length) patch({ model: all[0] });
+    }
+    fill(modelLists[settings.provider] || prov.models);
+    sel.addEventListener('change', function () { patch({ model: sel.value }); });
+    g.appendChild(row('Model', sel));
+    if (prov.needsKey) {
+      var key = h('input'); key.type = 'password'; key.id = 'isa-key'; key.autocomplete = 'off'; key.spellcheck = false;
+      key.placeholder = settings.keys[settings.provider] || 'Paste key'; key.setAttribute('aria-label', prov.name + ' key');
+      var saveKey = function () { var val = key.value.trim(); if (val) { delete modelLists[settings.provider]; patch({ key: val }).then(loadModels); } };
+      key.addEventListener('change', saveKey);
+      key.addEventListener('paste', function () { setTimeout(saveKey, 0); });
+      g.appendChild(row('Key', key));
+    }
+    v.appendChild(g);
+    var g2 = h('div', 'group');
+    if (settings.provider === 'gemini') g2.appendChild(switchRow('Web search', settings.search, function (on) { patch({ search: on }); }));
+    g2.appendChild(switchRow('Reply inspector', settings.inspector, function (on) { patch({ inspector: on }); }));
+    v.appendChild(g2);
+    if (ui.modelNote) v.appendChild(h('div', 'note', ui.modelNote));
+    if (!modelLists[settings.provider] && (!prov.needsKey || settings.keys[settings.provider])) loadModels();
+  }
+  function loadModels() {
+    var p = settings.provider;
+    return send({ isa: 'models' }).then(function (r) {
+      if (!r || !settings || settings.provider !== p) return;
+      modelLists[p] = r.models || []; ui.modelNote = r.error || '';
+      if (view === 'settings') renderSettings();
+    });
+  }
+
+  // ---------- the chat ----------
+  var CHIPS = ['Catch me up', 'What did they just say?', 'What is this video about?'];
+  function renderChips(list) {
+    clear(ui.chips);
+    (list || (chat.turns.length ? [] : CHIPS)).slice(0, 3).forEach(function (t) {
+      var b = h('button', 'chip', t); b.type = 'button';
+      b.addEventListener('click', function () { if (!busy) ask(t); });
+      ui.chips.appendChild(b);
+    });
+  }
+  function scrollDown() { ui.vChat.scrollTop = ui.vChat.scrollHeight; }
+  function addQuestion(text) { ui.vChat.appendChild(h('div', 'q', text)); scrollDown(); }
+  // Plain text with **bold** and "- " list lines, built node by node.
+  function renderText(box, text) {
+    clear(box);
+    var list = null;
+    String(text || '').split(/\n+/).forEach(function (line) {
+      var t = line.trim(); if (!t) return;
+      var bullet = /^[-*•]\s+(.*)$/.exec(t), target;
+      if (bullet) { if (!list) { list = h('ul'); box.appendChild(list); } target = h('li'); list.appendChild(target); t = bullet[1]; }
+      else { list = null; target = h('p'); box.appendChild(target); }
+      t.split(/(\*\*[^*]+\*\*)/).forEach(function (part) {
+        if (!part) return;
+        var b = /^\*\*([^*]+)\*\*$/.exec(part);
+        if (b) target.appendChild(h('strong', '', b[1])); else target.appendChild(document.createTextNode(part));
+      });
+    });
+  }
+  function addAnswer() {
+    var a = h('div', 'a'), status = h('div', 'status'), body = h('div', 'a');
+    body.style.padding = '0';
+    a.appendChild(status); a.appendChild(body); ui.vChat.appendChild(a); scrollDown();
+    return { box: a, status: status, body: body };
+  }
+  function finishAnswer(slot, turn) {
+    if (slot.status.parentNode) slot.status.remove();
+    if (turn.failed) { clear(slot.body); slot.body.appendChild(h('p', 'err', turn.failed)); scrollDown(); return; }
+    renderText(slot.body, turn.reply.answer);
+    (turn.notes || []).forEach(function (n) { slot.body.appendChild(h('p', 'err', n)); });
+    if (turn.reply.moments && turn.reply.moments.length) {
+      var ms = h('div', 'moments');
+      turn.reply.moments.forEach(function (m) {
+        var b = h('button', 'moment'); b.type = 'button';
+        b.appendChild(h('span', '', m.label)); b.appendChild(h('span', 'tc', ISA.captions.stamp(m.seconds)));
+        b.lastChild.style.flex = 'none';
+        b.addEventListener('click', function () { runActions([{ type: 'seek', value: m.seconds, text: '' }]); });
+        ms.appendChild(b);
+      });
+      slot.box.appendChild(ms);
+    }
+    var foot = h('div', 'foot'), srcBox = null;
+    if (turn.sources && turn.sources.length) {
+      var sb = h('button', '', 'Sources \u25b8'); sb.type = 'button'; sb.setAttribute('aria-expanded', 'false');
+      srcBox = h('div', 'sources'); srcBox.style.display = 'none';
+      turn.sources.slice(0, 8).forEach(function (s) {
+        if (!/^https?:\/\//.test(s.url)) return;
+        var l = h('a', '', s.title || s.url); l.href = s.url; l.target = '_blank'; l.rel = 'noopener noreferrer'; srcBox.appendChild(l);
+      });
+      sb.addEventListener('click', function () {
+        var on = srcBox.style.display === 'none';
+        srcBox.style.display = on ? '' : 'none'; sb.textContent = 'Sources ' + (on ? '\u25be' : '\u25b8'); sb.setAttribute('aria-expanded', on ? 'true' : 'false');
+        if (on) scrollDown();
+      });
+      foot.appendChild(sb);
+    }
+    foot.appendChild(h('div', 'grow'));
+    if (turn.model) foot.appendChild(h('div', '', turn.model));
+    slot.box.appendChild(foot);
+    if (srcBox) slot.box.appendChild(srcBox);
+    scrollDown();
+  }
+  function renderChat() {
+    clear(ui.vChat);
+    chat.turns.forEach(function (t) { addQuestion(t.q); finishAnswer(addAnswer(), t); });
+    ui.panel.classList.toggle('empty', view === 'chat' && !chat.turns.length);
+    var last = chat.turns[chat.turns.length - 1];
+    renderChips(last && last.reply ? last.reply.follow_ups : null);
+  }
+  function startNewChat() {
+    stop();
+    chat = newChat(); videoKey = currentKey || videoKey;
+    if (host) renderChat();
+  }
+  function saveChat() {
+    if (!chat.turns.length) return;
+    store(true).then(function (list) {
+      var copy = JSON.parse(JSON.stringify(chat));
+      list = [copy].concat(list.filter(function (c) { return c.id !== chat.id; })).slice(0, 200);
+      store(false, list);
+    });
+  }
+
+  // ---------- what is playing ----------
+  var currentKey = '';
+  // A different video means a fresh chat (the old one is in History).
+  function checkVideo() {
+    return pageReq('info', null, 1500).then(function (info) {
+      if (!info) return null;
+      var key = info.site + ':' + (info.id || info.title);
+      currentKey = key;
+      if (videoKey && key !== videoKey && chat.turns.length && !busy) { chat = newChat(); renderChat(); }
+      videoKey = key;
+      return info;
+    });
+  }
+  function gather() {
+    return checkVideo().then(function (info) {
+      info = info || { site: location.hostname, title: document.title, duration: 0, time: 0, paused: true };
+      var key = currentKey;
+      var caps = capCache.key === key && capCache.lines.length ? Promise.resolve(capCache)
+        : pageReq('captions', null, 7000).then(function (c) {
+          var lines = c && c.text ? ISA.captions.parseAny(c.text) : [];
+          capCache = { key: key, lines: lines, lang: c ? c.lang : '' };
+          return capCache;
+        });
+      return Promise.all([caps, send({ isa: 'fill' })]).then(function (r) {
+        info.lines = r[0].lines; info.transcriptLang = r[0].lang;
+        if (r[1] && r[1].state) info.fill = { on: !!r[1].state.fill, zoom: r[1].zoom || 1 };
+        return info;
+      });
+    });
+  }
+
+  // ---------- acting on the player ----------
+  function runActions(actions) {
+    var notes = [], chain = Promise.resolve();
+    (actions || []).forEach(function (a) {
+      chain = chain.then(function () {
+        var fill = a.type === 'fill_on' ? { fill: true, mode: 'fill' } : a.type === 'fill_off' ? { fill: false }
+          : a.type === 'set_zoom' ? { fill: true, mode: 'zoom', zoom: a.value / 100 } : null;
+        if (fill) return send({ isa: 'fill', changes: fill }).then(function (r) { if (!r) notes.push('Fill screen did not answer.'); });
+        return pageReq('act', a, 3000).then(function (r) { if (!r) notes.push('The player did not answer.'); else if (!r.ok && r.note) notes.push(r.note); });
+      });
+    });
+    return chain.then(function () { return notes; });
+  }
+
+  // ---------- asking ----------
+  function connect() {
+    if (port) return port;
+    port = api.runtime.connect({ name: 'isa' });
+    port.onMessage.addListener(onPort);
+    port.onDisconnect.addListener(function () {
+      port = null;
+      if (busy) endTurn(busy, { failed: 'The connection was lost. Try again.' });
+    });
+    return port;
+  }
+  function onPort(m) {
+    if (!busy || !m || m.id !== busy.id) return;
+    if (m.t === 'delta') {
+      if (m.answer) { if (busy.slot.status.parentNode) busy.slot.status.remove(); orbState('speak'); renderText(busy.slot.body, m.answer); scrollDown(); }
+    } else if (m.t === 'retry') {
+      // The first reply failed its check: what was shown is withdrawn, and the second try takes its place.
+      clear(busy.slot.body); busy.slot.box.insertBefore(busy.slot.status, busy.slot.body);
+      busy.slot.status.textContent = 'Checking the answer'; orbState('think');
+    } else if (m.t === 'done') {
+      var b = busy, res = m.result;
+      inspected.unshift({ q: b.q, attempts: res.attempts || [], ok: res.ok, when: Date.now() }); inspected = inspected.slice(0, 10);
+      if (view === 'inspect') renderInspect();
+      if (!res.ok) return endTurn(b, { failed: res.error });
+      runActions(res.reply.actions).then(function (notes) { endTurn(b, { reply: res.reply, sources: res.sources, model: res.model, notes: notes }); });
+    } else if (m.t === 'error') endTurn(busy, { failed: m.message });
+    else if (m.t === 'stopped') endTurn(busy, { failed: 'Stopped.' });
+  }
+  function endTurn(b, turn) {
+    if (busy !== b) return;
+    busy = null;
+    turn.q = b.q; chat.turns.push(turn);
+    finishAnswer(b.slot, turn);
+    orbState(''); setSendIcon(false);
+    renderChips(turn.reply ? turn.reply.follow_ups : []);
+    saveChat();
+  }
+  function stop() { if (busy && port) try { port.postMessage({ t: 'stop' }); } catch (e) { /* gone */ } }
+  function submit() { var t = ui.input.value.trim(); if (!t || busy) return; ui.input.value = ''; ask(t); }
+  function onKey(e) {
+    if (e.key === 'Escape') { if (busy) stop(); else setOpen(false); return; }
+    if (e.key === 'Enter' && !e.isComposing && e.composedPath()[0] === ui.input) { e.preventDefault(); submit(); }
+  }
+  function ask(text) {
+    if (busy) return;
+    show('chat');
+    ui.panel.classList.remove('empty');
+    addQuestion(text); renderChips([]);
+    var b = busy = { id: 'a' + (++askSeq), q: text, slot: addAnswer() };
+    // Short commands are done on the spot, without the model.
+    var quick = ISA.commands.parse(text);
+    if (quick) {
+      return runActions(quick.actions).then(function (notes) {
+        endTurn(b, { reply: { answer: notes.length ? notes.join(' ') : quick.say, moments: [], actions: quick.actions, follow_ups: [] }, quick: true });
+      });
+    }
+    setSendIcon(true); orbState('think'); b.slot.status.textContent = 'Thinking';
+    refreshSettings().then(function () {
+      if (busy !== b) return;
+      if (settings && !settings.ready) { endTurn(b, { failed: 'Add your ' + settings.providers[settings.provider].name + ' key in Settings.' }); show('settings'); return; }
+      return gather().then(function (ctx) {
+        if (busy !== b) return;
+        if (!chat.turns.length) { chat.videoId = ctx.id || ''; chat.site = ctx.site; chat.title = ctx.title; chat.when = Date.now(); }
+        b.slot.status.textContent = ctx.lines && ctx.lines.length ? 'Reading the captions' : 'Thinking';
+        var history = chat.turns.filter(function (t) { return t.reply && !t.quick; }).map(function (t) { return { q: t.q, a: JSON.stringify(t.reply) }; });
+        var mode = breakNext; breakNext = '';
+        try { connect().postMessage({ t: 'ask', id: b.id, question: text, context: ctx, history: history, breakMode: mode }); }
+        catch (e) { port = null; endTurn(b, { failed: 'The extension was updated. Reload the page.' }); }
+      });
+    });
+  }
+
+  // ---------- history ----------
+  function renderHistory(filter) {
+    var v = ui.vHistory;
+    if (!ui.hSearch) {
+      var s = h('div', 'search'); ui.hSearch = h('input'); ui.hSearch.type = 'text'; ui.hSearch.id = 'isa-hsearch'; ui.hSearch.placeholder = 'Search chats';
+      ui.hSearch.setAttribute('aria-label', 'Search chats'); ui.hSearch.autocomplete = 'off';
+      ui.hSearch.addEventListener('input', function () { renderHistory(ui.hSearch.value); });
+      s.appendChild(ui.hSearch); v.appendChild(s); ui.hList = h('div'); ui.hList.style.cssText = 'display:flex;flex-direction:column;gap:8px'; v.appendChild(ui.hList);
+    }
+    store(true).then(function (list) {
+      clear(ui.hList);
+      var f = String(filter || '').toLowerCase().trim(), day = '';
+      list.filter(function (c) {
+        return !f || (c.title + ' ' + c.turns.map(function (t) { return t.q + ' ' + (t.reply ? t.reply.answer : ''); }).join(' ')).toLowerCase().indexOf(f) !== -1;
+      }).forEach(function (c) {
+        var d = new Date(c.when), label = d.toDateString() === new Date().toDateString() ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+        if (label !== day) { day = label; ui.hList.appendChild(h('div', 'day', label)); }
+        var b = h('button', 'chat'); b.type = 'button';
+        b.appendChild(h('b', '', c.title || c.site || 'Chat')); b.appendChild(h('span', '', c.turns[0] ? c.turns[0].q : ''));
+        b.addEventListener('click', function () { stop(); chat = JSON.parse(JSON.stringify(c)); renderChat(); show('chat'); });
+        ui.hList.appendChild(b);
+      });
+      if (!ui.hList.firstChild) ui.hList.appendChild(h('div', 'note', f ? 'Nothing found' : 'No chats yet'));
+    });
+  }
+
+  // ---------- reply inspector ----------
+  function pretty(raw) { try { return JSON.stringify(JSON.parse(raw), null, 2); } catch (e) { return raw; } }
+  function renderInspect() {
+    var v = ui.vInspect; clear(v);
+    var g = h('div', 'group'), sel = h('select'); sel.id = 'isa-break'; sel.setAttribute('aria-label', 'Break the next reply');
+    var off = h('option', '', 'Off'); off.value = ''; sel.appendChild(off);
+    Object.keys((settings && settings.breakModes) || {}).forEach(function (k) { var o = h('option', '', settings.breakModes[k]); o.value = k; if (k === breakNext) o.selected = true; sel.appendChild(o); });
+    sel.addEventListener('change', function () { breakNext = sel.value; });
+    g.appendChild(row('Break the next reply', sel)); v.appendChild(g);
+    if (!inspected.length) v.appendChild(h('div', 'note', 'No replies yet'));
+    inspected.forEach(function (it) {
+      v.appendChild(h('div', 'iq', it.q));
+      it.attempts.forEach(function (a) {
+        var t = h('div', 'try'), head = h('h4', '', 'Attempt ' + a.n);
+        head.appendChild(h('span', 'pill ' + (a.ok ? 'ok' : 'bad'), a.ok ? 'valid' : 'rejected'));
+        t.appendChild(head);
+        if (a.damaged) t.appendChild(h('p', '', 'Damaged on purpose: ' + ((settings && settings.breakModes[a.damaged]) || a.damaged)));
+        if (a.error) t.appendChild(h('p', '', a.error));
+        t.appendChild(h('pre', '', pretty(a.raw)));
+        if (a.sent) { t.appendChild(h('p', '', 'Sent back to the model:')); t.appendChild(h('pre', '', a.sent)); }
+        v.appendChild(t);
+      });
+      if (!it.ok && it.attempts.length === 2) v.appendChild(h('div', 'note', 'Both attempts were rejected. No third request was sent.'));
+    });
+  }
+
+  // ---------- the button in the site's control bar ----------
+  var btn = null, holder = null, gapEl = null;
+  function makeButton() {
+    var b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('aria-label', 'Ask Isa'); b.setAttribute('aria-pressed', 'false'); b.title = 'Ask Isa';
+    b.appendChild(icon(SPARK, true));
+    b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); toggle(); }, true);
+    ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick'].forEach(function (t) { b.addEventListener(t, function (e) { e.stopPropagation(); }, true); });
+    function hover(on) {
+      var fx = document.querySelector('.isa-framex-btn');
+      if (!fx) return;
+      (fx.getAttribute('data-isa-hover') || '').split(/\s+/).forEach(function (c) { if (c) b.classList.toggle(c, on); });
+      if (holder) (fx.getAttribute('data-isa-wrap-hover') || '').split(/\s+/).forEach(function (c) { if (c) holder.classList.toggle(c, on); });
+    }
+    b.addEventListener('mouseenter', function () { hover(true); });
+    b.addEventListener('mouseleave', function () { hover(false); });
+    return b;
+  }
+  function addPageStyle() {
+    if (document.getElementById('isa-ask-style')) return;
+    var st = document.createElement('style'); st.id = 'isa-ask-style';
+    st.textContent = '.isa-ask-btn{color:#fff;cursor:pointer;background:none;border:0;margin:0;opacity:.95}.isa-ask-btn:hover{opacity:1}' +
+      '.isa-ask-btn svg{pointer-events:none;overflow:visible}.isa-ask-btn.isa-ask-on{color:#7cc4ff}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+  function placeButton() {
+    // The ISA FrameX button already matches the site's own buttons, so the Isa button copies it and sits
+    // just before it. Where FrameX has no button (no video, or the control bar is hidden), neither has Isa.
+    var fx = document.querySelector('.isa-framex-btn:not(.isa-framex-float)');
+    if (!fx || !fx.isConnected || !fx.parentNode) return;
+    addPageStyle();
+    if (!btn) btn = makeButton();
+    var hov = (fx.getAttribute('data-isa-hover') || '').split(/\s+/), skip = ['isa-framex-btn', 'isa-on', 'ytp-fullscreen-button'];
+    var resting = !fx.matches(':hover') && !btn.matches(':hover');
+    if (resting || !btn.isConnected) {
+      btn.className = fx.className.split(/\s+/).filter(function (c) { return c && skip.indexOf(c) === -1 && hov.indexOf(c) === -1; }).join(' ') + ' isa-ask-btn' + (isOpen ? ' isa-ask-on' : '');
+      btn.style.cssText = fx.style.cssText;
+      var theirs = fx.querySelector('svg'), mine = btn.querySelector('svg');
+      if (theirs && mine) {
+        mine.style.cssText = theirs.style.cssText;
+        var w = theirs.getAttribute('width'), hh = theirs.getAttribute('height');
+        if (w) mine.setAttribute('width', w); if (hh) mine.setAttribute('height', hh);
+        if (!mine.style.width && !w) { mine.style.width = '24px'; mine.style.height = '24px'; }
+      }
+    }
+    var fxHolder = fx.parentElement.classList.contains('isa-framex-wrap') ? fx.parentElement : null;
+    var node = btn, before = fxHolder || fx, parent = before.parentNode;
+    if (fxHolder) {
+      if (!holder) holder = document.createElement('div');
+      if (resting || !holder.className) holder.className = fxHolder.className.split(/\s+/).filter(function (c) { return c && c !== 'isa-framex-wrap'; }).join(' ') + ' isa-ask-wrap isa-framex-part';
+      holder.style.cssText = fxHolder.style.cssText;
+      if (btn.parentElement !== holder) holder.appendChild(btn);
+      node = holder;
+      // Netflix puts an empty spacer between buttons: FrameX copied one after itself, and Isa copies that.
+      var sp = fxHolder.nextElementSibling;
+      if (sp && sp.classList.contains('isa-framex-part') && !sp.querySelector('button')) {
+        if (!gapEl || !gapEl.isConnected) { gapEl = sp.cloneNode(true); gapEl.classList.add('isa-ask-gap'); }
+      } else gapEl = null;
+    } else { holder = null; gapEl = null; }
+    var next = gapEl || before;
+    if (gapEl && (gapEl.parentNode !== parent || gapEl.nextSibling !== before)) parent.insertBefore(gapEl, before);
+    if (node.parentNode !== parent || node.nextSibling !== next) parent.insertBefore(node, next);
+  }
+  function start() {
+    setInterval(placeButton, 1000);
+    if (window.MutationObserver) {
+      var placing = false;
+      new MutationObserver(function () {
+        if (placing || (btn && btn.isConnected)) return;
+        placing = true; try { placeButton(); } finally { placing = false; }
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    }
+    // YouTube changes video without loading a new page.
+    document.addEventListener('yt-navigate-finish', function () { capCache = { key: '', lines: [], lang: '' }; if (isOpen) setTimeout(checkVideo, 800); });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true }); else start();
+})();

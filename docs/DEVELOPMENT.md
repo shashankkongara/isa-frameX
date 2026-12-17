@@ -123,6 +123,45 @@ audio and a site cell (Streams kept on Netflix, Best offered on YouTube, the sit
 Highest quality (Netflix and YouTube only), Fill the screen, eight aspect ratios (16:9 first), and the zoom slider
 (100–200%, 1% steps, marks every 5%, labels every 25%). `+`/`−` move the slider while the popup is open.
 
+## Isa, the assistant (Beta, branch `beta/isa`)
+
+Isa is the chat assistant from ISA Player, brought to the extension. It lives in `extension/isa/` and is only in
+the Beta copy ("ISA FrameX Beta") until the owner says to merge it.
+
+| File | Runs in | Job |
+|---|---|---|
+| `schema.js` | worker | The reply schema (`answer`, `moments`, `actions`, `follow_ups`), the allowed actions, and `check(text, {duration})`, which parses and validates a reply and returns one plain sentence saying what is wrong. |
+| `stream.js` | worker | SSE and NDJSON readers, and `partialAnswer(raw)`, which reads the `answer` string out of JSON that is still arriving so the text can be shown while it streams. |
+| `providers.js` | worker, panel | Gemini, Ollama, Claude and OpenAI over plain `fetch` (no SDK: the extension has no build step). Each sends the schema in the provider's own structured-output field and streams. `displayName` turns a model id into the plain name shown in the UI. |
+| `brain.js` | worker | The system prompt, the context text, and `ask()`: ask, check, and when the check fails ask once more with the rejected reply and the error sentence. Never a third request. `BREAK_MODES` damages the first reply on purpose for the Reply inspector. |
+| `worker.js` | worker | Settings (`storage.local.isaSettings`), the `isa` port (ask, stop, deltas), and a relay to `fill.js` for fill and zoom. Keys never leave the worker: the panel only gets the last four characters. |
+| `page-isa.js` | page (MAIN) | Player adapters. YouTube: `#movie_player` methods and `captionTracks`. Netflix: `netflix.appContext...videoPlayer` (seek in milliseconds through its API, never `video.currentTime`), captions caught by a `JSON.parse` hook. |
+| `captions.js` | worker, panel | json3, TTML and WebVTT parsers, and `transcript()`, which packs the captions into 20 second lines with a marker where the viewer is. |
+| `commands.js` | panel | Quick commands ("pause", "2x", "go to 12:30", "fill") that are done at once with no model request. |
+| `panel.css.js`, `panel.js` | isolated | The panel (open shadow root, built with `createElement` only), the Isa button, history (`storage.local.isaChats`), settings and the Reply inspector. |
+
+Rules that hold it together:
+
+- Every reply is JSON that follows `REPLY_SCHEMA`. The provider is asked to enforce it, and `schema.check` checks
+  it again, including things a schema cannot say (a time past the end of the video, an action that needs a value).
+- Nothing a reply asks for is done until the reply has passed the check. A rejected reply never moves the player.
+- The panel never shows raw JSON, tool names or errors from the check. Those are only in the Reply inspector,
+  which is off until switched on in Isa's settings.
+- A key guard on `window` (capture, registered at `document_start`) stops keys typed in the panel from reaching
+  the site's shortcuts and `fill.js`'s `+` / `-`. `⌥⇧I` opens and closes the panel.
+- The Isa button copies the FrameX button's classes (never the site's full screen class), so it gets the same
+  box, spacing and hover. `fill.js` publishes the learned hover classes as `data-isa-hover` on its button.
+- Ollama needs `OLLAMA_ORIGINS="chrome-extension://*"` or it answers 403.
+- Gemini cannot always combine Google Search with a JSON schema: on HTTP 400 the request is repeated without
+  search and that is remembered for the model.
+
+Tests: `tests/isa-*.test.js` (run by `tests/run.sh`), `tests/isa-stub.js` (a stand-in for all four providers),
+and `node tests/browser/isa.js` (the real extension in Chrome on the YouTube test page, with the stand-in
+server). Animated elements such as the orb are never "stable" for Playwright: click them with `force`.
+
+Not built yet (later phases of the plan): seeing the picture, voice, web search on providers other than Gemini,
+a WebGL orb, the popup switch, proactive chips.
+
 ## Testing
 - **Unit**: `bash tests/run.sh` (stream trimming, Dolby Vision details, zoom, keys, defaults, auto fill).
 - **Browser**: `CHROME=/path/to/chrome python3 tests/browser/run.py`, `.../hover.py` and `.../youtube.py`. Pages are served

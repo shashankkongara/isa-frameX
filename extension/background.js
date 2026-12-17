@@ -1,6 +1,10 @@
 // Shows ON on the toolbar button while black bars are being removed on that tab, and keeps the toolbar
 // button switched off (greyed) on every site other than YouTube and Netflix.
 const api = globalThis.browser || globalThis.chrome;
+
+// Isa, the assistant: the reply check, the provider clients and the worker that answers the panel.
+try { importScripts('isa/schema.js', 'isa/stream.js', 'isa/captions.js', 'isa/providers.js', 'isa/brain.js', 'isa/worker.js'); }
+catch (e) { console.warn('[ISA FrameX] Isa did not load', e); }
 const SITES = /^https?:\/\/([^/]+\.)?(youtube\.com|netflix\.com)(\/|$)/;
 
 api.runtime.onMessage.addListener((msg, sender) => {

@@ -602,6 +602,8 @@
         if (!rest || rest.ref !== ref || !ref.matches(':hover')) return;
         hoverAdd = classDiff(ref.className, rest.cls);
         wrapHoverAdd = wrap ? classDiff(wrap.className, rest.wrapCls) : [];
+        // The Isa button sits beside ours and wears the same hover look.
+        if (btn) { btn.setAttribute('data-isa-hover', hoverAdd.join(' ')); btn.setAttribute('data-isa-wrap-hover', wrapHoverAdd.join(' ')); }
       }, 80);
     });
   }

@@ -53,6 +53,19 @@ If the black bars are part of the film itself (common on Netflix), a click crops
 Click the ISA FrameX toolbar button for the quality lock, fill controls, aspect ratios, zoom slider and live stats.
 Fill is off by default and starts at 16:9 when switched on.
 
+## Isa (Beta)
+
+This branch adds Isa, an assistant in the player on YouTube and Netflix. Click the sparkle button next to the
+FrameX button (or press `⌥⇧I`), then ask about what you are watching or tell it what to do ("go to the part where
+they explain limpets", "2x", "english subs", "fill"). It reads the video's captions, answers as you watch the text
+arrive, and can jump to a moment or change the player.
+
+Pick a provider in Isa's settings: Gemini, Ollama (free, on your computer), Claude or OpenAI. Paste your own key;
+it stays in this browser. For Ollama, start it with `OLLAMA_ORIGINS="chrome-extension://*" ollama serve`.
+
+Every reply is JSON that follows a schema. Each one is checked, and a reply that fails is sent back to the model
+once with the error. Switch on "Reply inspector" in Isa's settings to see each attempt.
+
 ## Install
 ### Chrome, Edge, Brave, Arc
 1. Download this repository (Code > Download ZIP) and unzip it.

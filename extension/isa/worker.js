@@ -1,0 +1,97 @@
+// Isa: the background side. Holds the settings and keys, talks to the model providers, and answers the
+// panel over a port. Keys never go to the page: the panel only ever gets "••••" and the last four characters.
+(function (root) {
+  'use strict';
+  var api = root.browser || root.chrome, ISA = root.ISA;
+  var DEFAULTS = { provider: 'gemini', models: { gemini: 'gemini-3.8-flash', ollama: '', anthropic: 'claude-opus-5-5', openai: 'gpt-6.2-sol' },
+    keys: {}, bases: {}, search: true, inspector: false };
+
+  function load() {
+    return new Promise(function (resolve) {
+      try {
+        var p = api.storage.local.get('isaSettings', function (o) { if (!p || !p.then) resolve(merge(o && o.isaSettings)); });
+        if (p && p.then) p.then(function (o) { resolve(merge(o && o.isaSettings)); }, function () { resolve(merge(null)); });
+      } catch (e) { resolve(merge(null)); }
+    });
+  }
+  function merge(s) {
+    s = s || {};
+    return { provider: ISA.providers.PROVIDERS[s.provider] ? s.provider : DEFAULTS.provider,
+      models: Object.assign({}, DEFAULTS.models, s.models), keys: Object.assign({}, s.keys), bases: Object.assign({}, s.bases),
+      search: s.search !== false, inspector: !!s.inspector };
+  }
+  function save(s) { try { api.storage.local.set({ isaSettings: s }); } catch (e) { /* storage unavailable */ } }
+
+  function mask(k) { return k ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022' + String(k).slice(-4) : ''; }
+  function publicView(s) {
+    var keys = {};
+    Object.keys(ISA.providers.PROVIDERS).forEach(function (p) { keys[p] = mask(s.keys[p]); });
+    var list = {};
+    Object.keys(ISA.providers.PROVIDERS).forEach(function (p) { list[p] = { name: ISA.providers.PROVIDERS[p].name, needsKey: ISA.providers.PROVIDERS[p].needsKey, models: ISA.providers.PROVIDERS[p].models }; });
+    return { provider: s.provider, models: s.models, keys: keys, search: s.search, inspector: s.inspector, providers: list,
+      modelName: ISA.providers.displayName(s.models[s.provider]), breakModes: ISA.brain.BREAK_MODES,
+      ready: !ISA.providers.PROVIDERS[s.provider].needsKey || !!s.keys[s.provider] };
+  }
+
+  api.runtime.onMessage.addListener(function (msg, sender, respond) {
+    if (!msg || !msg.isa) return;
+    load().then(function (s) {
+      if (msg.isa === 'settings') return respond(publicView(s));
+      if (msg.isa === 'set') {
+        var c = msg.patch || {};
+        if (c.provider && ISA.providers.PROVIDERS[c.provider]) s.provider = c.provider;
+        if (c.model != null) s.models[s.provider] = String(c.model).slice(0, 120);
+        if (c.key != null) { var k = String(c.key).trim().slice(0, 400); if (k) s.keys[s.provider] = k; else delete s.keys[s.provider]; }
+        if (c.search != null) s.search = !!c.search;
+        if (c.inspector != null) s.inspector = !!c.inspector;
+        // Test hook: point a provider at another address (the stub server). Only local addresses are taken.
+        if (c.base != null) { if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(c.base)) s.bases[s.provider] = c.base; else delete s.bases[s.provider]; }
+        save(s);
+        return respond(publicView(s));
+      }
+      if (msg.isa === 'fill') {
+        // Fill screen belongs to fill.js on the same tab: pass the request on and hand back its state.
+        try {
+          var done = function (r) { respond(r && r.state ? { state: r.state, zoom: r.zoomNow } : null); };
+          var q = api.tabs.sendMessage(sender.tab.id, { cmd: msg.changes ? 'set' : 'get', changes: msg.changes }, { frameId: 0 }, function (r) { void api.runtime.lastError; if (!q || !q.then) done(r); });
+          if (q && q.then) q.then(done, function () { respond(null); });
+        } catch (e) { respond(null); }
+        return;
+      }
+      if (msg.isa === 'models') {
+        return ISA.providers.listModels({ provider: s.provider, key: s.keys[s.provider], base: s.bases[s.provider] })
+          .then(function (list) { respond({ models: list }); }, function (e) { respond({ models: ISA.providers.PROVIDERS[s.provider].models, error: e.message }); });
+      }
+      respond(null);
+    });
+    return true;
+  });
+
+  api.runtime.onConnect.addListener(function (port) {
+    if (port.name !== 'isa') return;
+    var abort = null, open = true;
+    function send(m) { if (open) try { port.postMessage(m); } catch (e) { open = false; } }
+    port.onDisconnect.addListener(function () { open = false; if (abort) abort.abort(); });
+    port.onMessage.addListener(function (msg) {
+      if (!msg) return;
+      if (msg.t === 'stop') { if (abort) abort.abort(); return; }
+      if (msg.t !== 'ask') return;
+      if (abort) abort.abort();
+      var mine = abort = new AbortController(), id = msg.id;
+      load().then(function (s) {
+        var model = s.models[s.provider];
+        return ISA.brain.ask({
+          question: String(msg.question || '').slice(0, 4000), context: msg.context || {}, history: msg.history || [], breakMode: msg.breakMode || '',
+          call: function (messages, onDelta) {
+            return ISA.providers.chat({ provider: s.provider, model: model, key: s.keys[s.provider], base: s.bases[s.provider],
+              system: ISA.brain.SYSTEM, messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: s.search, signal: mine.signal }, onDelta);
+          }
+        }, function (type, data) { send({ t: type, id: id, answer: data.answer, error: data.error }); })
+          .then(function (result) { result.model = ISA.providers.displayName(model); send({ t: 'done', id: id, result: result }); });
+      }).catch(function (e) {
+        if (e && e.name === 'AbortError') return send({ t: 'stopped', id: id });
+        send({ t: 'error', id: id, message: e && e.isa ? e.message : 'Something went wrong. Try again.' });
+      });
+    });
+  });
+})(typeof globalThis !== 'undefined' ? globalThis : this);
