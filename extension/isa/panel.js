@@ -275,10 +275,21 @@
   }
 
   // ---------- the chat ----------
-  var CHIPS = ['Catch me up', 'What did they just say?', 'What is this video about?'];
+  // The three starting suggestions fit the moment: paused or playing, early or far in, captions or none.
+  var lastInfo = null, startersShown = '';
+  function starters() {
+    var i = lastInfo || {}, out = [];
+    if (i.paused && i.time > 1) out.push('What am I looking at?');
+    out.push(i.time > 120 ? 'Catch me up' : 'What is this video about?');
+    if (i.captionTracks && i.captionTracks.length) out.push('What did they just say?');
+    ['Who is on screen?', 'What is this video about?', 'Catch me up'].forEach(function (c) { if (out.length < 3 && out.indexOf(c) === -1) out.push(c); });
+    return out.slice(0, 3);
+  }
   function renderChips(list) {
     clear(ui.chips);
-    (list || (chat.turns.length ? [] : CHIPS)).slice(0, 3).forEach(function (t) {
+    var mine = list || (chat.turns.length ? [] : starters());
+    startersShown = list || chat.turns.length ? '' : mine.join('|');
+    mine.slice(0, 3).forEach(function (t) {
       var b = h('button', 'chip', t); b.type = 'button';
       b.addEventListener('click', function () { if (!busy) ask(t); });
       ui.chips.appendChild(b);
@@ -374,7 +385,9 @@
     return pageReq('info', null, 1500).then(function (info) {
       if (!info) return null;
       var key = info.site + ':' + (info.id || info.title);
-      currentKey = key;
+      currentKey = key; lastInfo = info;
+      // Starting suggestions follow the player (paused, further in) while the chat is still empty.
+      if (host && !busy && !chat.turns.length && view === 'chat' && startersShown && startersShown !== starters().join('|')) renderChips(null);
       if (videoKey && key !== videoKey && chat.turns.length && !busy) { chat = newChat(); renderChat(); }
       videoKey = key;
       return info;
@@ -397,6 +410,50 @@
       });
     });
   }
+
+  // ---------- a word in the subtitles ----------
+  // Option-click a word in the subtitles on screen and Isa explains it in that line.
+  var CAPTION_SEL = '.ytp-caption-segment, .player-timedtext-text-container span, .player-timedtext span';
+  function wordsOf(text) {
+    var out = [];
+    try {
+      var seg = new Intl.Segmenter(undefined, { granularity: 'word' }), it = seg.segment(text)[Symbol.iterator](), s;
+      while (!(s = it.next()).done) if (s.value.isWordLike) out.push({ at: s.value.index, text: s.value.segment });
+    } catch (e) {
+      var re = /[^\s.,!?;:"()\[\]]+/g, m;
+      while ((m = re.exec(text))) out.push({ at: m.index, text: m[0] });
+    }
+    return out;
+  }
+  function captionWordAt(x, y) {
+    var els = document.querySelectorAll(CAPTION_SEL), found = null, lines = [];
+    Array.prototype.forEach.call(els, function (el) {
+      if (el.querySelector(CAPTION_SEL)) return;            // only the innermost pieces
+      var t = el.textContent.trim(); if (t && lines.indexOf(t) === -1) lines.push(t);
+      if (found) return;
+      var w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), node;
+      while (!found && (node = w.nextNode())) {
+        wordsOf(node.nodeValue).some(function (wd) {
+          var r = document.createRange(); r.setStart(node, wd.at); r.setEnd(node, wd.at + wd.text.length);
+          return Array.prototype.some.call(r.getClientRects(), function (b) {
+            if (x >= b.left - 2 && x <= b.right + 2 && y >= b.top - 2 && y <= b.bottom + 2) { found = wd.text; return true; }
+            return false;
+          });
+        });
+      }
+    });
+    return found ? { word: found, line: lines.join(' ').replace(/\s+/g, ' ').slice(0, 300) } : null;
+  }
+  addEventListener('click', function (e) {
+    if (!e.altKey || e.button !== 0 || (host && e.composedPath().indexOf(host) !== -1)) return;
+    var hit = captionWordAt(e.clientX, e.clientY);
+    if (!hit) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (busy) return;
+    pageReq('act', { type: 'pause', value: 0, text: '' }, 2000);
+    setOpen(true);
+    ask(hit.word === hit.line ? 'What does "' + hit.word + '" mean?' : 'What does "' + hit.word + '" mean in "' + hit.line + '"?');
+  }, true);
 
   // ---------- voice ----------
   var hearing = null, talking = null, ducked = null;

@@ -137,6 +137,8 @@ the Beta copy ("ISA FrameX Beta") until the owner says to merge it.
 | `worker.js` | worker | Settings (`storage.local.isaSettings`), the `isa` port (ask, stop, deltas), and a relay to `fill.js` for fill and zoom. Keys never leave the worker: the panel only gets the last four characters. |
 | `page-isa.js` | page (MAIN) | Player adapters. YouTube: `#movie_player` methods and `captionTracks`. Netflix: `netflix.appContext...videoPlayer` (seek in milliseconds through its API, never `video.currentTime`), captions caught by a `JSON.parse` hook. |
 | `captions.js` | worker, panel | json3, TTML and WebVTT parsers, and `transcript()`, which packs the captions into 20 second lines with a marker where the viewer is. |
+| `orb.js` | panel | The WebGL orb (one fragment shader; states cross-fade; draws only while the panel is open). The CSS orb stays underneath as the fallback. |
+| `speech.js` | panel | Listening (the browser's speech recognition, ends after a pause) and speaking (PCM from Gemini's speech model, else the computer's voice). |
 | `commands.js` | panel | Quick commands ("pause", "2x", "go to 12:30", "fill") that are done at once with no model request. |
 | `panel.css.js`, `panel.js` | isolated | The panel (open shadow root, built with `createElement` only), the Isa button, history (`storage.local.isaChats`), settings and the Reply inspector. |
 
@@ -159,8 +161,24 @@ Tests: `tests/isa-*.test.js` (run by `tests/run.sh`), `tests/isa-stub.js` (a sta
 and `node tests/browser/isa.js` (the real extension in Chrome on the YouTube test page, with the stand-in
 server). Animated elements such as the orb are never "stable" for Playwright: click them with `force`.
 
-Not built yet (later phases of the plan): seeing the picture, voice, web search on providers other than Gemini,
-a WebGL orb, the popup switch, proactive chips.
+Seeing the picture: `grabFrame()` in `panel.js` draws the `<video>` to a canvas (1024 px wide JPEG). When that
+is blank or refused (protected video, as on Netflix) it asks the worker for `tabs.captureVisibleTab`, with the
+panel at opacity 0 for that frame, and cuts the picture down to the video. `captureVisibleTab` needs
+`<all_urls>` in `host_permissions`; a site's own host permission is not enough. Plainly visual questions (the
+`VISUAL` pattern) send the frame with the first request; otherwise the model asks with the `look` action, which
+`brain.ask` answers by fetching the frame and asking again. `look` never reaches the player and is not a failed
+reply. Pictures are kept for follow-ups in the open chat only, never in History.
+
+More traps:
+- Hide the panel for a tab picture with `opacity`, not `visibility`: the panel sets its own visibility.
+- Text Claude writes before a web search is not the reply: the client starts over at `server_tool_use`.
+- Speech recognition and audio run in the page's origin, so the microphone prompt is the site's.
+- The orb is animated, so Playwright never sees it as stable: click it with `force`.
+- To test code in the extension's own script world (stand-ins for speech recognition), find the isolated
+  context over CDP (`Runtime.executionContextCreated`, `auxData.type === 'isolated'`) and evaluate there.
+
+Not built: a switch in the popup to hide Isa (the popup layout is fixed; needs a preview first), and
+suggestions that appear over the video by themselves.
 
 ## Testing
 - **Unit**: `bash tests/run.sh` (stream trimming, Dolby Vision details, zoom, keys, defaults, auto fill).

@@ -60,6 +60,11 @@ FrameX button (or press `⌥⇧I`), then ask about what you are watching or tell
 they explain limpets", "2x", "english subs", "fill"). It reads the video's captions, answers as you watch the text
 arrive, and can jump to a moment or change the player.
 
+- **Sees the picture.** "Who is on screen?", "What does that sign say?". She looks at the frame when the question needs it.
+- **Voice.** Click the mic, ask aloud, and the answer is spoken back while the video goes quiet.
+- **Web search** with sources, on Gemini, Claude and OpenAI.
+- **Subtitle words.** Option-click a word in the subtitles and she explains it in that line.
+
 Pick a provider in Isa's settings: Gemini, Ollama (free, on your computer), Claude or OpenAI. Paste your own key;
 it stays in this browser. For Ollama, start it with `OLLAMA_ORIGINS="chrome-extension://*" ollama serve`.
 

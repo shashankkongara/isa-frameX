@@ -235,6 +235,21 @@ const CAPTIONS = JSON.stringify({ events: [
     assert(!JSON.stringify(await sw.evaluate(() => new Promise((r) => chrome.storage.local.get('isaChats', r)))).includes('/9j/'), 'no picture is written to History');
     step('pictures stay out of History');
 
+    // --- Option-click a word in the subtitles: Isa explains it in its line, the video pauses
+    await setup({ provider: 'gemini', keys: { gemini: 'k-test' }, bases: { gemini: stub.url }, models: { gemini: 'gemini-3.8-flash' }, inspector: true });
+    await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+    await pg.evaluate(() => { const c = document.createElement('div'); c.className = 'caption-window'; c.style.cssText = 'position:absolute;left:120px;bottom:90px;font:24px sans-serif;color:#fff;background:#000;z-index:5';
+      const s = document.createElement('span'); s.className = 'ytp-caption-segment'; s.textContent = 'A limpet always comes home.'; c.appendChild(s); document.getElementById('movie_player').appendChild(c); window.__calls.length = 0; });
+    const wordBox = await pg.evaluate(() => { const n = document.querySelector('.ytp-caption-segment').firstChild, r = document.createRange(); r.setStart(n, 2); r.setEnd(n, 8); const b = r.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+    await pg.mouse.click(wordBox.x, wordBox.y); await pg.waitForTimeout(200);
+    assert.strictEqual(await pg.evaluate("document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('open')"), false, 'a plain click on a subtitle does nothing');
+    await pg.keyboard.down('Alt'); await pg.mouse.click(wordBox.x, wordBox.y); await pg.keyboard.up('Alt');
+    await pg.waitForSelector('#isa-ask-host .panel.open');
+    await pg.waitForFunction(() => { const q = document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.q'); return q.length && q[q.length - 1].textContent === 'What does "limpet" mean in "A limpet always comes home."?'; });
+    await pg.waitForFunction("window.__calls.includes('pause')");
+    await waitAnswer('[Test server]');
+    step('Option-click on a subtitle word: paused, panel opened, the word asked about in its line');
+
     // --- a video the page may not read (as on Netflix): the picture comes from the tab instead, cut to the video
     await ctx.route('https://media.example.test/**', (route) => route.fulfill({ status: 200, body: clip, headers: { 'Content-Type': 'video/mp4' } }));
     const pg2 = await ctx.newPage();
