@@ -38,7 +38,7 @@ const CAPTIONS = JSON.stringify({ events: [
   const clip = fs.readFileSync(path.join(HERE, 'clip.mp4'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'isa-test-'));
   const ctx = await chromium.launchPersistentContext(dir, { channel: 'chromium', headless: true, viewport: { width: 1280, height: 800 },
-    args: ['--disable-extensions-except=' + EXT, '--load-extension=' + EXT, '--autoplay-policy=no-user-gesture-required', '--proxy-bypass-list=<-loopback>', '--no-proxy-server'] });
+    args: ['--disable-extensions-except=' + EXT, '--load-extension=' + EXT, '--autoplay-policy=no-user-gesture-required', '--proxy-bypass-list=<-loopback>', '--no-proxy-server', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
   let failed = false;
   const step = (name) => console.log('ok  ' + name);
   try {
@@ -116,7 +116,7 @@ const CAPTIONS = JSON.stringify({ events: [
     step('clicking a moment seeks the player');
 
     // --- actions from a checked reply are carried out
-    await input.fill('Pause the video please'); await pg.keyboard.press('Enter');
+    await input.fill('Pause the video when she stops'); await pg.keyboard.press('Enter');
     await pg.waitForFunction("window.__calls.includes('pause')"); await pg.waitForSelector('#isa-ask-host .foot >> nth=1');
     step('a reply\'s action (pause) is carried out');
 
@@ -142,7 +142,7 @@ const CAPTIONS = JSON.stringify({ events: [
     for (const [mode, re] of [['cut', /not valid JSON/], ['no_answer', /missing the required field "answer"/], ['seconds_text', /seconds must be a number, but it is string/], ['bad_action', /"rewind_fast", which is not an allowed action/], ['past_end', /past the end of the video/]]) {
       const before = stub.log.length, calls = (await pg.evaluate('window.__calls')).length;
       await inspect(mode);
-      await input.fill(mode === 'bad_action' ? 'Pause the video please' : 'Catch me up'); await pg.keyboard.press('Enter');
+      await input.fill(mode === 'bad_action' ? 'Pause the video when she stops' : 'Catch me up'); await pg.keyboard.press('Enter');
       const feet = await pg.locator('#isa-ask-host .foot').count();
       await pg.waitForFunction((n) => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.foot').length > n, feet);
       assert.strictEqual(stub.log.length - before, 2, mode + ': exactly two requests');
@@ -166,7 +166,7 @@ const CAPTIONS = JSON.stringify({ events: [
 
     // --- both attempts fail: two requests, an apology, nothing done
     let before = stub.log.length, calls = (await pg.evaluate('window.__calls')).length;
-    await inspect('both'); await input.fill('Pause the video please'); await pg.keyboard.press('Enter');
+    await inspect('both'); await input.fill('Pause the video when she stops'); await pg.keyboard.press('Enter');
     await pg.waitForFunction(() => /couldn't answer/.test([...document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.view.on .a .a')].pop().textContent));
     await pg.waitForTimeout(400);
     assert.strictEqual(stub.log.length - before, 2, 'two requests, no third');
@@ -235,6 +235,45 @@ const CAPTIONS = JSON.stringify({ events: [
     assert(!JSON.stringify(await sw.evaluate(() => new Promise((r) => chrome.storage.local.get('isaChats', r)))).includes('/9j/'), 'no picture is written to History');
     step('pictures stay out of History');
 
+    // --- status that fits the request; closing glides; a click on the video puts Isa away
+    await pg.locator('#isa-ask-host button[aria-label="New chat"]').click();
+    const statusSeen = async (q) => { await input.fill(q); await pg.keyboard.press('Enter'); const s = await pg.evaluate(() => new Promise((r) => { const t0 = Date.now(), look = () => { const e = document.getElementById('isa-ask-host').shadowRoot.querySelector('.status'); if (e && e.textContent && e.textContent !== 'Thinking') return r(e.textContent); if (Date.now() - t0 > 1500) return r(e ? e.textContent : ''); requestAnimationFrame(look); }; look(); })); await waitAnswer('[Test server]'); await pg.waitForTimeout(50); return s; };
+    before = stub.log.length; await pg.evaluate('window.__calls.length = 0');
+    await input.fill('resume video'); await pg.keyboard.press('Enter'); await pg.waitForFunction("window.__calls.includes('play')"); await said2('Playing.');
+    assert.strictEqual(stub.log.length, before, '"resume video" is done at once, nothing is read or sent');
+    assert.strictEqual(await statusSeen('Pause the video when she stops'), 'On it');
+    assert.strictEqual(await statusSeen('What did she just say?'), 'Reading the captions');
+    assert.strictEqual(await statusSeen('Catch me up'), 'Going through the video');
+    step('"resume video" acts at once; statuses: On it / Reading the captions / Going through the video');
+    const fade = await pg.evaluate(() => new Promise((r) => { const p = document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel'), out = [], t0 = performance.now(); document.querySelector('.isa-ask-btn').click();
+      const tick = () => { const cs = getComputedStyle(p); out.push([Math.round(performance.now() - t0), +(+cs.opacity).toFixed(2), cs.visibility]); if (performance.now() - t0 < 700) requestAnimationFrame(tick); else r(out); }; requestAnimationFrame(tick); }));
+    const mid = fade.filter((f) => f[1] > 0.05 && f[1] < 0.95);
+    assert(mid.length >= 6 && mid.every((f) => f[2] === 'visible'), 'closing fades over several frames while still visible: ' + JSON.stringify(fade.slice(0, 8)));
+    assert(fade[fade.length - 1][1] === 0 && fade[fade.length - 1][2] === 'hidden');
+    const ops = fade.map((f) => f[1]); assert(ops.every((o, i) => i === 0 || o <= ops[i - 1] + 0.001), 'it only fades out, no flicker');
+    step('closing glides out over ' + mid.length + ' frames, then hides');
+    await pg.click('.isa-ask-btn'); await pg.waitForSelector('#isa-ask-host .panel.open'); await pg.waitForTimeout(500);
+    let clicksBefore = await pg.evaluate('window.__siteClicks');
+    await pg.click('.ytp-settings-button'); await pg.waitForTimeout(150);
+    assert(await pg.evaluate("document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('open')"), 'the player\'s own buttons keep the panel open');
+    assert.strictEqual(await pg.evaluate('window.__siteClicks'), clicksBefore + 1, 'and still work');
+    clicksBefore = await pg.evaluate('window.__siteClicks');
+    await pg.mouse.click(300, 330); await pg.waitForTimeout(600);
+    assert.strictEqual(await pg.evaluate("document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('open')"), false, 'a click on the video closes the panel');
+    assert.strictEqual(await pg.evaluate('window.__siteClicks'), clicksBefore, 'and that click does not reach the player');
+    await pg.mouse.click(300, 330); await pg.waitForTimeout(100);
+    assert.strictEqual(await pg.evaluate('window.__siteClicks'), clicksBefore + 1, 'the next click is the player\'s again');
+    step('a click on the video closes Isa without pausing; player buttons are unaffected');
+    // The orb can be turned by hand: a drag is not a click, and the picture it draws changes with the drag.
+    await pg.click('.isa-ask-btn'); await pg.waitForSelector('#isa-ask-host .panel.open'); await pg.waitForTimeout(600);
+    const ob = await pg.locator('#isa-ask-host .orb').boundingBox();
+    const snap = () => pg.evaluate(() => { const c = document.getElementById('isa-ask-host').shadowRoot.querySelector('.orbgl'); return [c.width, c.clientWidth]; });
+    const sz = await snap(); assert(sz[0] === Math.round(sz[1] * Math.min(2, await pg.evaluate('devicePixelRatio'))), 'the orb is drawn at the size it is shown: ' + sz);
+    await pg.mouse.move(ob.x + ob.width / 2, ob.y + ob.height / 2); await pg.mouse.down(); await pg.mouse.move(ob.x + ob.width / 2 + 60, ob.y + ob.height / 2 + 10, { steps: 8 });
+    assert(await pg.evaluate("document.getElementById('isa-ask-host').shadowRoot.querySelector('.orb').classList.contains('held')")); await pg.mouse.up();
+    assert(await pg.evaluate("document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('open')"));
+    step('the orb can be dragged to turn it (drawn at ' + sz[0] + ' px for ' + sz[1] + ' px on screen)');
+
     // --- Option-click a word in the subtitles: Isa explains it in its line, the video pauses
     await setup({ provider: 'gemini', keys: { gemini: 'k-test' }, bases: { gemini: stub.url }, models: { gemini: 'gemini-3.8-flash' }, inspector: true });
     await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
@@ -298,14 +337,18 @@ const CAPTIONS = JSON.stringify({ events: [
     await inExt("__hear('Catch me up', true)");
     await pg3.waitForTimeout(1200); assert.strictEqual(stub.log.length, before, 'waits for a pause before sending');
     await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.foot'), null, { timeout: 8000 });
-    assert.strictEqual(await pg3.locator('#isa-ask-host .q').textContent(), 'Catch me up');
+    // The recording was written out by the model, and its words (a name the browser would get wrong) are what was asked.
+    assert.strictEqual(await pg3.locator('#isa-ask-host .q').textContent(), 'What did Dr. Okonkwo-Reyes just say?');
+    const stt = stub.log.filter((l) => /:generateContent$/.test(l.url) && JSON.stringify(l.body).includes('audio/wav')).pop();
+    assert(stt && stt.body.contents[0].parts[0].inlineData.data.length > 8000 && /Between the Tides, Low Water Films/.test(stt.body.contents[0].parts[1].text), 'the recording and the video\'s name went to the model');
+    const wavHead = Buffer.from(stt.body.contents[0].parts[0].inlineData.data.slice(0, 64), 'base64'); assert(wavHead.slice(0, 4).toString() === 'RIFF' && wavHead.readUInt32LE(24) === 16000 && wavHead.readUInt16LE(22) === 1, 'a 16 kHz mono WAV');
     await pg3.waitForFunction(() => true); await pg3.waitForTimeout(250);
     const played = await inExt('__played');
     assert(played.length === 1 && played[0].ok && played[0].rate === 24000 && played[0].bytes > 20000, 'the answer was spoken with the provider\'s voice: ' + JSON.stringify(played));
     const tts = stub.log.filter((l) => /:generateContent$/.test(l.url)).pop();
     assert(tts && /gemini-3.8-flash-tts/.test(tts.url) && /Tide pools form where rock traps the tide\.$/.test(tts.body.contents[0].parts[0].text) && !/\[\d+\]|\{/.test(tts.body.contents[0].parts[0].text));
     await pg3.waitForFunction("document.querySelector('video').volume > 0.75", null, { timeout: 5000 });
-    step('voice: heard text shown live, sent after a pause, answer spoken, video volume lowered and restored');
+    step('voice: heard text shown live, recording transcribed by the model, answer spoken, video volume lowered and restored');
     // A typed question is not read out; a denied microphone says so.
     await pg3.locator('#isa-q').fill('Catch me up'); await pg3.keyboard.press('Enter');
     await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.foot').length === 2); await pg3.waitForTimeout(300);

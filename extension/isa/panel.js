@@ -101,7 +101,7 @@
 
     var ow = h('div', 'orbwrap'), orb = h('div', 'orb');
     orb.appendChild(h('div', 'rib a')); orb.appendChild(h('div', 'rib b')); orb.appendChild(h('div', 'shine'));
-    orb.addEventListener('click', function () { hush(); });
+    orb.addEventListener('click', function () { if (!(ui.orb && ui.orb.dragged())) hush(); });
     try { ui.orb = ISA.orb.mount(orb, 142); } catch (e) { ui.orb = null; }
     if (ui.orb) orb.classList.add('gl');
     ow.appendChild(orb); ow.appendChild(h('div', 'hello', 'Ask about what you\'re watching'));
@@ -169,13 +169,14 @@
     s.width = pw + 'px'; s.height = ph + 'px'; s.top = top + 'px'; s.left = Math.max(8, r.right - gap - pw) + 'px';
     ui.panel.classList.toggle('small', ph < 420);
   }
-  var placeTimer = 0;
+  var placeTimer = 0, orbOff = 0;
   function setOpen(on) {
     build();
     isOpen = on;
     if (on) { mount(); place(); refreshSettings(); checkVideo(); }
     // The orb only draws while the panel is open.
-    if (ui.orb) { if (on) ui.orb.start(); else ui.orb.stop(); }
+    clearTimeout(orbOff);
+    if (ui.orb) { if (on) ui.orb.start(); else orbOff = setTimeout(function () { if (!isOpen) ui.orb.stop(); }, 450); }
     if (!on) { if (hearing) hearing.cancel(); hush(); }
     // The class goes on a frame later so the slide-in has a starting point.
     requestAnimationFrame(function () { ui.panel.classList.toggle('open', on); });
@@ -455,6 +456,25 @@
     ask(hit.word === hit.line ? 'What does "' + hit.word + '" mean?' : 'What does "' + hit.word + '" mean in "' + hit.line + '"?');
   }, true);
 
+  // ---------- a click on the video puts Isa away ----------
+  // The click only closes the panel: it does not also pause or play the video underneath.
+  addEventListener('click', function (e) {
+    if (!isOpen || e.button !== 0 || e.altKey) return;
+    var path = e.composedPath();
+    if (host && path.indexOf(host) !== -1) return;
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (btn && (t === btn || btn.contains(t))) return;
+    // Buttons, sliders and the control bars keep working as usual with the panel open.
+    if (t.closest('button, a, input, select, textarea, [role="button"], [role="slider"], [role="menu"], [role="menuitem"], .ytp-chrome-bottom, .ytp-chrome-top, .ytp-popup, .ytp-ce-element, [data-uia^="control"], [data-uia*="controls"], .isa-framex-btn')) return;
+    var v = mainVideo(), r = v && v.getBoundingClientRect(), pr = playerRect();
+    var inPlayer = e.clientX >= pr.left && e.clientX <= pr.right && e.clientY >= pr.top && e.clientY <= pr.bottom;
+    var onVideo = t.tagName === 'VIDEO' || (r && inPlayer && (t.contains(v) || !!t.closest('#movie_player, .watch-video, [data-uia="player"], [data-uia="video-canvas"]')));
+    if (!onVideo) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    setOpen(false);
+  }, true);
+
   // ---------- voice ----------
   var hearing = null, talking = null, ducked = null;
   // The video goes quiet while Isa listens or talks, and comes back after.
@@ -469,15 +489,28 @@
     var typed = ui.input.value;
     duck(true); orbState('hear');
     ui.mic.classList.add('on'); ui.mic.setAttribute('aria-pressed', 'true'); ui.input.placeholder = 'Listening';
+    // With a Gemini key the recording is written out a second time by the model, which hears names and
+    // accents far better than the browser does; the browser's words are what shows while speaking.
+    var better = !!(settings && settings.keys && settings.keys.gemini);
     hearing = ISA.speech.listen({
+      record: better,
       onText: function (t) { ui.input.value = t; if (ui.orb) ui.orb.pulse(); },
-      onEnd: function (t, why) {
-        hearing = null; duck(false); orbState('');
+      onLevel: function (v) { if (ui.orb) ui.orb.level(v); },
+      onEnd: function (t, why, audio) {
+        hearing = null; duck(false); orbState(''); if (ui.orb) ui.orb.level(0);
         ui.mic.classList.remove('on'); ui.mic.setAttribute('aria-pressed', 'false'); ui.input.placeholder = 'Ask Isa';
         if (why === 'denied') { ui.input.value = typed; return notice('Allow the microphone for this site to talk to Isa.'); }
-        if (why === 'failed') { ui.input.value = typed; return notice('The microphone is not available here.'); }
-        if (why === 'cancelled' || !t) { ui.input.value = typed; return; }
-        ui.input.value = ''; ask(t, true);
+        if (why === 'failed' && !audio) { ui.input.value = typed; return notice('The microphone is not available here.'); }
+        if (why === 'cancelled' || (!t && !audio)) { ui.input.value = typed; return; }
+        var go = function (words) { ui.input.value = ''; ui.input.placeholder = 'Ask Isa'; if (words) ask(words, true); else ui.input.value = typed; };
+        if (!audio) return go(t);
+        // A short wait for the better transcript; the browser's words are used if it is slow or fails.
+        var done = false, late = setTimeout(function () { if (!done) { done = true; go(t); } }, 4000);
+        ui.input.placeholder = 'Listening'; orbState('think');
+        send({ isa: 'stt', audio: audio, hint: lastInfo ? [lastInfo.title, lastInfo.channel].filter(Boolean).join(', ') : '' }).then(function (r) {
+          if (done) return; done = true; clearTimeout(late); orbState('');
+          go(r && r.text ? r.text : t);
+        });
       }
     });
     if (!hearing) { duck(false); orbState(''); ui.mic.classList.remove('on'); }
@@ -607,6 +640,8 @@
       grabFrame().then(function (img) { if (busy !== lb) return; lb.image = img; try { port.postMessage({ t: 'frame', id: lb.id, image: img }); } catch (e) { /* gone */ } });
     } else if (m.t === 'delta') {
       if (m.answer) { if (busy.slot.status.parentNode) busy.slot.status.remove(); orbState('speak'); if (ui.orb) ui.orb.pulse(); renderText(busy.slot.body, m.answer); scrollDown(); }
+    } else if (m.t === 'stage') {
+      if (m.what === 'search' && busy.slot.status.parentNode) busy.slot.status.textContent = 'Searching the web';
     } else if (m.t === 'retry') {
       // The first reply failed its check: what was shown is withdrawn, and the second try takes its place.
       clear(busy.slot.body); busy.slot.box.insertBefore(busy.slot.status, busy.slot.body);
@@ -637,6 +672,16 @@
     if (e.key === 'Escape') { if (hearing) hearing.cancel(); else if (talking) hush(); else if (busy) stop(); else setOpen(false); return; }
     if (e.key === 'Enter' && !e.isComposing && e.composedPath()[0] === ui.input) { e.preventDefault(); submit(); }
   }
+  // What Isa shows while she works says what she is doing for this request, not one line for everything.
+  var ACTING = /\b(play|pause|resume|stop|skip|rewind|go (back|to|forward)|jump|seek|speed|faster|slower|volume|louder|quieter|mute|unmute|subtitles?|captions?|audio|fill|zoom|full ?screen|restart|turn (on|off))\b/i;
+  var SAID = /\b(sa(y|id|ys|ying)|recap|catch me up|summar|so far|happen|missed|explain|mean|quote|line|talk(ing|ed)? about|mention|what is this (video|about)|about\??$|why did|what did|when d(o|id|oes)|where d(o|id|oes) (he|she|they) (say|talk))\b/i;
+  function statusFor(text, ctx) {
+    if (ACTING.test(text) && text.length < 90) return 'On it';
+    if (VISUAL.test(text)) return 'Looking';
+    if (ctx.lines && ctx.lines.length && SAID.test(text)) return /recap|catch me up|so far|summar|missed/i.test(text) ? 'Going through the video' : 'Reading the captions';
+    return 'Thinking';
+  }
+
   function ask(text, spoken) {
     if (busy) return;
     hush();
@@ -658,7 +703,7 @@
       return gather().then(function (ctx) {
         if (busy !== b) return;
         if (!chat.turns.length) { chat.videoId = ctx.id || ''; chat.site = ctx.site; chat.title = ctx.title; chat.when = Date.now(); }
-        b.slot.status.textContent = ctx.lines && ctx.lines.length ? 'Reading the captions' : 'Thinking';
+        b.slot.status.textContent = statusFor(text, ctx);
         var told = chat.turns.filter(function (t) { return t.reply && !t.quick; }).slice(-8), lastPic = -1;
         told.forEach(function (t, i) { if (t.image) lastPic = i; });
         var history = told.map(function (t, i) { return { q: t.q, a: JSON.stringify(t.reply), image: i === lastPic ? t.image : null }; });

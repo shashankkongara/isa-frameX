@@ -99,6 +99,7 @@
             text += p.text; onDelta(p.text);
           });
           var g = c.groundingMetadata;
+          if (g && (g.webSearchQueries || g.groundingChunks) && o.onEvent) o.onEvent('search');
           if (g) (g.groundingChunks || []).forEach(function (ch) {
             if (ch.web && ch.web.uri && !seen[ch.web.uri]) { seen[ch.web.uri] = 1; sources.push({ url: ch.web.uri, title: ch.web.title || '' }); }
           });
@@ -150,7 +151,7 @@
         if (j.type === 'content_block_start' && j.content_block) {
           var cb = j.content_block;
           // Anything said before a search is not the reply: the reply is the text after the last search.
-          if (cb.type === 'server_tool_use' && text) { text = ''; if (o.onReset) o.onReset(); }
+          if (cb.type === 'server_tool_use') { if (o.onEvent) o.onEvent('search'); if (text) { text = ''; if (o.onReset) o.onReset(); } }
           if (cb.type === 'web_search_tool_result' && Array.isArray(cb.content)) cb.content.forEach(function (r) { if (r && r.type === 'web_search_result') addSource(sources, seen, r.url, r.title); });
         }
         if (j.type === 'content_block_delta' && j.delta && j.delta.type === 'text_delta') { text += j.delta.text; onDelta(j.delta.text); }
@@ -180,6 +181,7 @@
         var j; try { j = JSON.parse(ev.data); } catch (e) { return; }
         if (j.type === 'response.output_text.delta' && typeof j.delta === 'string') { text += j.delta; onDelta(j.delta); }
         if (j.type === 'response.output_text.annotation.added') cite(j.annotation);
+        if (/^response\.web_search_call\.(in_progress|searching)$/.test(j.type || '') && o.onEvent) o.onEvent('search');
         if (j.type === 'response.completed' && j.response && Array.isArray(j.response.output)) j.response.output.forEach(function (it) {
           ((it && it.content) || []).forEach(function (c) { ((c && c.annotations) || []).forEach(cite); });
         });
@@ -251,7 +253,25 @@
   }
   var TTS_MODEL = 'gemini-3.8-flash-tts';
 
-  var api = { speak: speak, PROVIDERS: PROVIDERS, chat: chat, listModels: listModels, displayName: displayName, geminiBody: geminiBody };
+  // What was said in a short recording (base64 WAV), written out by Gemini. Much better than the browser's own
+  // recognition with names, accents and a video playing in the background. Resolves to the text, '' for silence.
+  async function transcribe(o) {
+    var base = String(o.base || PROVIDERS.gemini.base).replace(/\/+$/, ''), f = o.fetch || fetch, model = o.model || 'gemini-3.8-flash';
+    var prompt = 'Write down exactly what the person says in this recording, in the language they speak, with normal punctuation. ' +
+      'They are speaking to an assistant about a video they are watching' + (o.hint ? ' (' + String(o.hint).slice(0, 300) + ')' : '') + '. ' +
+      'The video may be playing quietly in the background: leave that out. Reply with only their words and nothing else. If they say nothing, reply with nothing.';
+    var gen = { temperature: 0 };
+    if (/gemini-([3-9]|\d\d)/.test(model)) gen.thinkingConfig = { thinkingLevel: 'low' };
+    var res = await f(base + '/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
+      { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': o.key }, signal: o.signal,
+        body: JSON.stringify({ contents: [{ parts: [{ inlineData: { mimeType: 'audio/wav', data: o.audio } }, { text: prompt }] }], generationConfig: gen }) });
+    if (!res.ok) throw explain('gemini', res.status, await res.text());
+    var j = await res.json(), text = '';
+    ((j.candidates || [])[0] && (j.candidates[0].content || {}).parts || []).forEach(function (p) { if (!p.thought && typeof p.text === 'string') text += p.text; });
+    return text.replace(/\s+/g, ' ').replace(/^["“]|["”]$/g, '').trim().slice(0, 2000);
+  }
+
+  var api = { transcribe: transcribe, speak: speak, PROVIDERS: PROVIDERS, chat: chat, listModels: listModels, displayName: displayName, geminiBody: geminiBody };
   if (typeof module !== 'undefined') module.exports = api;
   else { root.ISA = root.ISA || {}; root.ISA.providers = api; }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

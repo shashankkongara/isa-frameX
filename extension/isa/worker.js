@@ -69,6 +69,11 @@
         } catch (e) { respond(null); }
         return;
       }
+      if (msg.isa === 'stt') {
+        if (!s.keys.gemini || typeof msg.audio !== 'string' || msg.audio.length > 2500000) return respond(null);
+        return ISA.providers.transcribe({ audio: msg.audio, hint: String(msg.hint || ''), key: s.keys.gemini, base: s.bases.gemini, model: s.provider === 'gemini' ? s.models.gemini : '' })
+          .then(function (t) { respond({ text: t }); }, function () { respond(null); });
+      }
       if (msg.isa === 'tts') {
         // A natural voice needs a Gemini key (whichever provider answers). Without one the panel uses the computer's voice.
         if (!s.keys.gemini) return respond(null);
@@ -111,7 +116,7 @@
           },
           call: function (messages, onDelta, onReset) {
             return ISA.providers.chat({ provider: s.provider, model: model, key: s.keys[s.provider], base: s.bases[s.provider],
-              system: ISA.brain.SYSTEM, messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: s.search, signal: mine.signal, onReset: onReset }, onDelta);
+              system: ISA.brain.SYSTEM, messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: s.search, signal: mine.signal, onReset: onReset, onEvent: function (what) { send({ t: 'stage', id: id, what: what }); } }, onDelta);
           }
         }, function (type, data) { send({ t: type, id: id, answer: data.answer, error: data.error }); })
           .then(function (result) { if (mine.signal.aborted) return send({ t: 'stopped', id: id }); result.model = ISA.providers.displayName(model); send({ t: 'done', id: id, result: result }); });

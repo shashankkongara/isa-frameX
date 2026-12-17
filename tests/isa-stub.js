@@ -36,6 +36,11 @@ function start(port) {
       if (req.method === 'GET' && req.url === '/api/tags') { res.writeHead(200, Object.assign({ 'content-type': 'application/json' }, cors)); return res.end(JSON.stringify({ models: [{ name: 'llama-test:latest' }] })); }
       let j = {}; try { j = JSON.parse(body || '{}'); } catch (e) { /* logged as text */ }
       log.push({ url: req.url, headers: req.headers, body: j });
+      if (/:generateContent$/.test(req.url) && /"audio\/wav"/.test(body)) {
+        // Writing out a recording: the stand-in always hears the same sentence.
+        res.writeHead(200, Object.assign({ 'content-type': 'application/json' }, cors));
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'What did Dr. Okonkwo-Reyes just say?' }] } }] }));
+      }
       if (/:generateContent$/.test(req.url)) {
         // The voice model: half a second of a soft tone as 16-bit PCM.
         const pcm = Buffer.alloc(24000); for (let i = 0; i < 12000; i++) pcm.writeInt16LE(Math.round(9000 * Math.sin(i / 8)), i * 2);

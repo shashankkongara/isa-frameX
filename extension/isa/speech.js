@@ -6,19 +6,69 @@
   function Recognition() { return root.SpeechRecognition || root.webkitSpeechRecognition || null; }
   function canListen() { return !!Recognition(); }
 
-  // o: { lang?, quiet (ms of silence that ends it, default 2500), onText(text), onEnd(text, why) }
-  // why: 'done', 'cancelled', 'denied' (no microphone permission), 'failed'.
+  // Records the microphone next to the recognition, for a second, better transcription and a real loudness
+  // for the orb. Resolves to { level(cb), stop() -> base64 WAV (16 kHz mono) or '' } or null.
+  function recorder(onLevel, onQuiet) {
+    var md = root.navigator && root.navigator.mediaDevices, AC = root.AudioContext || root.webkitAudioContext;
+    if (!md || !md.getUserMedia || !AC) return Promise.resolve(null);
+    return md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then(function (stream) {
+      var ac = new AC(), src = ac.createMediaStreamSource(stream), node = ac.createScriptProcessor(4096, 1, 1), mute = ac.createGain();
+      var chunks = [], total = 0, spoke = 0, quietFor = 0, cap = ac.sampleRate * 40;
+      mute.gain.value = 0;
+      node.onaudioprocess = function (e) {
+        var d = e.inputBuffer.getChannelData(0), sum = 0;
+        for (var i = 0; i < d.length; i++) sum += d[i] * d[i];
+        var rms = Math.sqrt(sum / d.length);
+        if (total < cap) { chunks.push(new Float32Array(d)); total += d.length; }
+        if (onLevel) onLevel(Math.min(1, rms * 9));
+        // Speech, then two seconds of quiet: the person has finished.
+        if (rms > 0.018) { spoke++; quietFor = 0; } else if (spoke > 3) { quietFor += d.length / ac.sampleRate; if (quietFor > 2 && onQuiet) { onQuiet(); onQuiet = null; } }
+      };
+      src.connect(node); node.connect(mute); mute.connect(ac.destination);
+      return {
+        stop: function () {
+          try { node.onaudioprocess = null; src.disconnect(); node.disconnect(); stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) { /* already closed */ }
+          var rate = ac.sampleRate; try { ac.close(); } catch (e) { /* closed */ }
+          if (spoke < 3 || total < rate * 0.3) return '';
+          return wav(chunks, total, rate);
+        }
+      };
+    }, function () { return null; });
+  }
+  // 16 kHz, 16-bit, mono WAV as base64.
+  function wav(chunks, total, rate) {
+    var step = rate / 16000, n = Math.floor(total / step), flat = new Float32Array(total), off = 0;
+    chunks.forEach(function (c) { flat.set(c, off); off += c.length; });
+    var buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf), w = function (at, s) { for (var i = 0; i < s.length; i++) v.setUint8(at + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (var i = 0; i < n; i++) {
+      // Each output sample is the average of the input samples it covers (a simple low-pass before the drop to 16 kHz).
+      var a = Math.floor(i * step), b = Math.min(total, Math.floor((i + 1) * step)), s = 0;
+      for (var k = a; k < b; k++) s += flat[k];
+      s = Math.max(-1, Math.min(1, b > a ? s / (b - a) : 0));
+      v.setInt16(44 + i * 2, s < 0 ? s * 32768 : s * 32767, true);
+    }
+    var bytes = new Uint8Array(buf), out = '';
+    for (var j = 0; j < bytes.length; j += 8190) out += String.fromCharCode.apply(null, bytes.subarray(j, j + 8190));
+    return root.btoa(out);
+  }
+
+  // o: { lang?, quiet (ms of silence that ends it, default 2500), record?, onText(text), onLevel?(0..1), onEnd(text, why, wav) }
+  // why: 'done', 'cancelled', 'denied' (no microphone permission), 'failed'. wav: the recording, when one was made.
   // Returns { finish() -> end now and hand over what was heard, cancel() }.
   function listen(o) {
     var R = Recognition(); if (!R) return null;
-    var rec = new R(), heard = '', interim = '', over = false, timer = 0, why = 'done';
+    var rec = new R(), heard = '', interim = '', over = false, timer = 0, why = 'done', tape = null;
+    if (o.record) recorder(o.onLevel, function () { end('done'); }).then(function (t) { if (over) { if (t) t.stop(); } else tape = t; });
     rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
     try { rec.lang = o.lang || root.navigator.language || 'en-US'; } catch (e) { /* default language */ }
     function text() { return (heard + ' ' + interim).replace(/\s+/g, ' ').trim(); }
     function end(reason) {
       if (over) return; over = true; clearTimeout(timer);
       try { rec.onresult = rec.onerror = rec.onend = null; rec.abort(); } catch (e) { /* already stopped */ }
-      o.onEnd(reason === 'done' ? text() : '', reason);
+      var audio = tape ? tape.stop() : ''; tape = null;
+      o.onEnd(reason === 'done' ? text() : '', reason, reason === 'done' ? audio : '');
     }
     // Speech ends after a pause: each new word pushes the end back.
     function arm() { clearTimeout(timer); timer = setTimeout(function () { end('done'); }, o.quiet || 2500); }

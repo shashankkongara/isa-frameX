@@ -18,10 +18,15 @@
   // Returns { actions, say } or null.
   function parse(input) {
     var t = String(input || '').trim().toLowerCase().replace(/[.!]+$/, '').replace(/\s+/g, ' ');
-    if (!t || t.length > 40) return null;
+    if (!t || t.length > 48) return null;
+    // "can you resume the video please" is still just "resume".
+    t = t.replace(/^(hey |ok |okay )?(isa[, ]+)?(please |can you |could you |will you |would you |just )*/, '')
+      .replace(/( please| for me| now| again)+$/, '')
+      .replace(/^(pause|stop|play|resume|continue|start|mute|unmute|restart) (the |this |my )?(video|movie|film|episode|show|playback|playing|it|sound|audio)$/, '$1')
+      .replace(/^(un)?mute (the |this )?(video|sound|audio|it)$/, '$1mute');
     var m;
-    if (/^(pause|stop)$/.test(t)) return { actions: [act('pause')], say: 'Paused.' };
-    if (/^(play|resume|continue)$/.test(t)) return { actions: [act('play')], say: 'Playing.' };
+    if (/^(pause|stop|hold on|wait)$/.test(t)) return { actions: [act('pause')], say: 'Paused.' };
+    if (/^(play|resume|continue|start|unpause|keep going|go on)$/.test(t)) return { actions: [act('play')], say: 'Playing.' };
     if (/^mute$/.test(t)) return { actions: [act('mute')], say: 'Muted.' };
     if (/^unmute$/.test(t)) return { actions: [act('unmute')], say: 'Sound on.' };
     if ((m = /^(?:speed |x)?(\d(?:\.\d+)?) ?x?$/.exec(t)) && /x|speed/.test(t)) {

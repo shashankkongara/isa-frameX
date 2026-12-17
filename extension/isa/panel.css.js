@@ -11,8 +11,9 @@
     '.panel{position:absolute;pointer-events:auto;display:flex;flex-direction:column;padding:10px 14px 14px;border-radius:24px;',
     'background:rgba(12,15,24,.78);-webkit-backdrop-filter:blur(30px) saturate(1.4);backdrop-filter:blur(30px) saturate(1.4);',
     'border:1px solid rgba(255,255,255,.1);box-shadow:0 24px 60px rgba(0,0,0,.5);',
-    'opacity:0;transform:translateX(28px) scale(.98);transition:opacity .32s cubic-bezier(.22,.61,.36,1),transform .42s cubic-bezier(.22,.61,.36,1);visibility:hidden}',
-    '.panel.open{opacity:1;transform:none;visibility:visible}',
+    'opacity:0;transform:translateX(28px) scale(.98);transition:opacity .3s cubic-bezier(.4,0,.6,1),transform .38s cubic-bezier(.4,0,.6,1),visibility 0s linear .38s;visibility:hidden}',
+    // Opening: visible at once, then the slide. Closing: the same slide back, hidden only when it has finished.
+    '.panel.open{opacity:1;transform:none;visibility:visible;transition:opacity .32s cubic-bezier(.22,.61,.36,1),transform .42s cubic-bezier(.22,.61,.36,1),visibility 0s}',
     '.head{display:flex;align-items:center;gap:2px;height:44px;flex:none}',
     '.brand{font-size:13px;font-weight:600;letter-spacing:.04em;color:#aab1c2;margin-left:6px}',
     '.grow{flex:1 1 auto}',
@@ -35,7 +36,8 @@
     '.speak .orb{animation-duration:1.2s}',
     // the WebGL orb takes over when it can be drawn: the CSS sphere underneath is switched off
     '.orb.gl{background:none;box-shadow:none;overflow:visible;animation:none}.orb.gl .rib,.orb.gl .shine{display:none}',
-    '.orbgl{position:absolute;left:-18%;top:-18%;width:136%;height:136%;pointer-events:none}',
+    '.orbgl{position:absolute;left:-18%;top:-18%;width:136%;height:136%;pointer-events:none;will-change:transform}',
+    '.orb.gl{cursor:grab}.orb.gl.held{cursor:grabbing}',
     '.hello{font-size:20px;font-weight:500;color:#eef1f7;text-align:center;display:none}',
     '.empty .hello{display:block;animation:rise .45s cubic-bezier(.22,.61,.36,1)}',
     // views
