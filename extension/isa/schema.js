@@ -52,6 +52,12 @@
     }
   };
 
+  // A question asked aloud arrives as a recording. Then the reply also says what was heard, so the chat can
+  // show the person's own words, and the model that answers is the one that listened.
+  var VOICE_SCHEMA = JSON.parse(JSON.stringify(REPLY_SCHEMA));
+  VOICE_SCHEMA.required = ['heard'].concat(REPLY_SCHEMA.required);
+  VOICE_SCHEMA.properties = Object.assign({ heard: { type: 'string', description: 'The exact words the person says in the recording, in their language. "" when nothing can be made out.' } }, REPLY_SCHEMA.properties);
+
   var LIMITS = { answer: 6000, moments: 12, actions: 6, followUps: 3, label: 160, followUp: 120 };
 
   function isObj(x) { return x !== null && typeof x === 'object' && !Array.isArray(x); }
@@ -78,7 +84,11 @@
   function validate(reply, ctx) {
     var errors = [], dur = ctx && isNum(ctx.duration) && ctx.duration > 0 ? ctx.duration : 0;
     if (!isObj(reply)) return { ok: false, errors: ['The reply must be a JSON object, but it is ' + typeName(reply) + '.'] };
-    keysCheck(reply, REPLY_SCHEMA.required, 'The reply', errors);
+    keysCheck(reply, ctx && ctx.voice ? VOICE_SCHEMA.required : REPLY_SCHEMA.required, 'The reply', errors);
+    if (ctx && ctx.voice && 'heard' in reply) {
+      if (typeof reply.heard !== 'string') errors.push('"heard" must be a string, but it is ' + typeName(reply.heard) + '.');
+      else if (reply.heard.length > 2000) errors.push('"heard" is too long (at most 2000 characters).');
+    }
 
     if ('answer' in reply) {
       if (typeof reply.answer !== 'string') errors.push('"answer" must be a string, but it is ' + typeName(reply.answer) + '.');
@@ -157,7 +167,7 @@
     return { ok: true, value: p.value };
   }
 
-  var api = { ACTIONS: ACTIONS, REPLY_SCHEMA: REPLY_SCHEMA, LIMITS: LIMITS, parseReply: parseReply, validate: validate, check: check };
+  var api = { ACTIONS: ACTIONS, REPLY_SCHEMA: REPLY_SCHEMA, VOICE_SCHEMA: VOICE_SCHEMA, LIMITS: LIMITS, parseReply: parseReply, validate: validate, check: check };
   if (typeof module !== 'undefined') module.exports = api;
   else { root.ISA = root.ISA || {}; root.ISA.schema = api; }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

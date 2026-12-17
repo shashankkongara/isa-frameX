@@ -51,13 +51,22 @@ function start(port) {
       if (/bad/.test(key)) { res.writeHead(401, Object.assign({ 'content-type': 'application/json' }, cors)); return res.end(JSON.stringify({ error: { message: 'API key not valid.' } })); }
       // Each message as { text, picture } whatever the provider's shape.
       const flat = (m) => {
-        if (m.parts) return { text: m.parts.map((p) => p.text || '').join(''), picture: m.parts.some((p) => p.inlineData && p.inlineData.data) };
+        if (m.parts) return { text: m.parts.map((p) => p.text || '').join(''), picture: m.parts.some((p) => p.inlineData && /^image\//.test(p.inlineData.mimeType)), audio: m.parts.some((p) => p.inlineData && /^audio\//.test(p.inlineData.mimeType)) };
         if (Array.isArray(m.content)) return { text: m.content.map((p) => p.text || '').join(''), picture: m.content.some((p) => p.type === 'image' || p.type === 'input_image') };
         return { text: String(m.content || ''), picture: !!(m.images && m.images.length) };
       };
       const msgs = (j.contents || j.messages || j.input || []).map(flat);
       const all = msgs.map((m) => m.text).join('\n'), last = msgs.filter((m) => /QUESTION\n/.test(m.text)).pop() || { text: '' };
-      const text = replyFor(last.text.split('QUESTION\n').pop(), /Your reply was rejected/.test(all), last.picture, msgs.some((m) => m.picture));
+      let text = replyFor(last.audio ? 'Catch me up' : last.text.split('QUESTION\n').pop(), /Your reply was rejected/.test(all), last.picture, msgs.some((m) => m.picture));
+      // A spoken question: the reply also says what was heard (a name the browser would get wrong).
+      if (last.audio) { try { text = JSON.stringify(Object.assign({ heard: 'What did Dr. Okonkwo-Reyes just say?' }, JSON.parse(text))); } catch (e) { /* left as it is */ } }
+      if (/streamGenerateContent/.test(req.url) && j.generationConfig && (j.generationConfig.responseModalities || []).indexOf('AUDIO') !== -1) {
+        // The voice model, streamed: three pieces of a soft tone, the first two cut at an odd byte on purpose.
+        const pcm = Buffer.alloc(36000); for (let i = 0; i < 18000; i++) pcm.writeInt16LE(Math.round(9000 * Math.sin(i / 8)), i * 2);
+        res.writeHead(200, Object.assign({ 'content-type': 'text/event-stream' }, cors));
+        for (const [a, b] of [[0, 11999], [11999, 24001], [24001, 36000]]) { res.write('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: pcm.slice(a, b).toString('base64') } }] } }] }) + '\r\n\r\n'); await new Promise((r) => setTimeout(r, 40)); }
+        return res.end();
+      }
       const parts = chunks(text, 9);
       const write = (s) => new Promise((r) => { res.write(s); setTimeout(r, 12); });
       if (/streamGenerateContent/.test(req.url)) {

@@ -23,6 +23,7 @@
   function save(s) { try { api.storage.local.set({ isaSettings: s }); } catch (e) { /* storage unavailable */ } }
 
   function okImage(i) { return i && /^image\/(jpeg|png|webp)$/.test(i.mime) && typeof i.data === 'string' && i.data.length < 3000000 ? { mime: i.mime, data: i.data } : null; }
+  function okAudio(a) { return typeof a === 'string' && a.length > 2000 && a.length < 2500000 ? { mime: 'audio/wav', data: a } : null; }
   function mask(k) { return k ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022' + String(k).slice(-4) : ''; }
   function publicView(s) {
     var keys = {};
@@ -92,35 +93,59 @@
 
   api.runtime.onConnect.addListener(function (port) {
     if (port.name !== 'isa') return;
-    var abort = null, open = true, waitingLook = null;
+    var abort = null, open = true, waitingLook = null, saying = null;
     function send(m) { if (open) try { port.postMessage(m); } catch (e) { open = false; } }
-    port.onDisconnect.addListener(function () { open = false; if (abort) abort.abort(); });
+    port.onDisconnect.addListener(function () { open = false; if (abort) abort.abort(); if (saying) saying.abort(); });
     port.onMessage.addListener(function (msg) {
       if (!msg) return;
       if (msg.t === 'stop') { if (abort) abort.abort(); return; }
       if (msg.t === 'frame') { if (waitingLook && waitingLook.id === msg.id) { var w = waitingLook; waitingLook = null; w.done(okImage(msg.image)); } return; }
+      if (msg.t === 'say') {
+        // Isa's voice, streamed to the panel as it is made. No Gemini key, or any failure: the panel uses the computer's voice.
+        if (saying) saying.abort();
+        var sayCtl = saying = new AbortController(), sid = msg.id;
+        load().then(function (s) {
+          if (!s.keys.gemini) throw new Error('no key');
+          return ISA.providers.speakStream({ text: String(msg.text || ''), key: s.keys.gemini, base: s.bases.gemini, signal: sayCtl.signal }, function (data, rate) { send({ t: 'audio', id: sid, data: data, rate: rate }); });
+        }).then(function () { send({ t: 'audioEnd', id: sid, ok: true }); }, function (e) { if (!(e && e.name === 'AbortError')) send({ t: 'audioEnd', id: sid, ok: false }); });
+        return;
+      }
+      if (msg.t === 'hush') { if (saying) saying.abort(); return; }
       if (msg.t !== 'ask') return;
       if (abort) abort.abort();
       var mine = abort = new AbortController(), id = msg.id;
       load().then(function (s) {
-        var model = s.models[s.provider];
-        return ISA.brain.ask({
-          question: String(msg.question || '').slice(0, 4000), context: msg.context || {}, history: (msg.history || []).map(function (h) { return { q: h.q, a: h.a, image: okImage(h.image) }; }),
-          breakMode: msg.breakMode || '', image: okImage(msg.image),
-          // The model asked to see the frame: the panel takes the picture and sends it back.
-          look: function () {
-            return new Promise(function (done) {
-              waitingLook = { id: id, done: done };
-              send({ t: 'look', id: id });
-              setTimeout(function () { if (waitingLook && waitingLook.id === id) { waitingLook = null; done(null); } }, 6000);
-            });
-          },
-          call: function (messages, onDelta, onReset) {
-            return ISA.providers.chat({ provider: s.provider, model: model, key: s.keys[s.provider], base: s.bases[s.provider],
-              system: ISA.brain.SYSTEM, messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: s.search, signal: mine.signal, onReset: onReset, onEvent: function (what) { send({ t: 'stage', id: id, what: what }); } }, onDelta);
-          }
-        }, function (type, data) { send({ t: type, id: id, answer: data.answer, error: data.error }); })
-          .then(function (result) { if (mine.signal.aborted) return send({ t: 'stopped', id: id }); result.model = ISA.providers.displayName(model); send({ t: 'done', id: id, result: result }); });
+        var model = s.models[s.provider], audio = okAudio(msg.audio), question = String(msg.question || '').slice(0, 4000);
+        // A spoken question. Gemini listens to the recording itself while answering (one request). Other
+        // providers can't, so with a Gemini key the recording is written out first; without one the browser's
+        // own words are used.
+        var ready = Promise.resolve();
+        if (audio && s.provider !== 'gemini') {
+          var rec = audio; audio = null;
+          if (s.keys.gemini) ready = ISA.providers.transcribe({ audio: rec.data, hint: String(msg.hint || ''), key: s.keys.gemini, base: s.bases.gemini, signal: mine.signal })
+            .then(function (t) { if (t) { question = t; send({ t: 'heard', id: id, text: t }); } }, function (e) { if (e && e.name === 'AbortError') throw e; });
+        }
+        return ready.then(function () {
+          if (!question && !audio) { send({ t: 'done', id: id, result: { ok: true, reply: { answer: 'I didn\'t catch that.', moments: [], actions: [], follow_ups: [] }, sources: [], attempts: [], model: ISA.providers.displayName(model) } }); return; }
+          return ISA.brain.ask({
+            question: question, context: msg.context || {}, audio: audio,
+            history: (msg.history || []).map(function (h) { return { q: h.q, a: h.a, image: okImage(h.image) }; }),
+            breakMode: msg.breakMode || '', image: okImage(msg.image),
+            // The model asked to see the frame: the panel takes the picture and sends it back.
+            look: function () {
+              return new Promise(function (done) {
+                waitingLook = { id: id, done: done };
+                send({ t: 'look', id: id });
+                setTimeout(function () { if (waitingLook && waitingLook.id === id) { waitingLook = null; done(null); } }, 6000);
+              });
+            },
+            call: function (messages, onDelta, onReset) {
+              return ISA.providers.chat({ provider: s.provider, model: model, key: s.keys[s.provider], base: s.bases[s.provider],
+                system: ISA.brain.SYSTEM, messages: messages, schema: audio ? ISA.schema.VOICE_SCHEMA : ISA.schema.REPLY_SCHEMA, search: s.search, signal: mine.signal, onReset: onReset, onEvent: function (what) { send({ t: 'stage', id: id, what: what }); } }, onDelta);
+            }
+          }, function (type, data) { send({ t: type, id: id, answer: data.answer, error: data.error }); })
+            .then(function (result) { if (mine.signal.aborted) return send({ t: 'stopped', id: id }); result.model = ISA.providers.displayName(model); send({ t: 'done', id: id, result: result }); });
+        });
       }).catch(function (e) {
         if (e && e.name === 'AbortError') return send({ t: 'stopped', id: id });
         send({ t: 'error', id: id, message: e && e.isa ? e.message : 'Something went wrong. Try again.' });

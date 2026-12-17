@@ -75,7 +75,10 @@
     var body = {
       systemInstruction: { parts: [{ text: o.system }] },
       contents: o.messages.map(function (m) {
-        var parts = m.image ? [{ inlineData: { mimeType: m.image.mime, data: m.image.data } }, { text: m.content }] : [{ text: m.content }];
+        var parts = [];
+        if (m.audio) parts.push({ inlineData: { mimeType: m.audio.mime, data: m.audio.data } });
+        if (m.image) parts.push({ inlineData: { mimeType: m.image.mime, data: m.image.data } });
+        parts.push({ text: m.content });
         return { role: m.role === 'assistant' ? 'model' : 'user', parts: parts };
       }),
       generationConfig: gen
@@ -240,7 +243,8 @@
   // Resolves to { data (base64, 16-bit mono PCM), rate } or throws.
   async function speak(o) {
     var base = String(o.base || PROVIDERS.gemini.base).replace(/\/+$/, ''), f = o.fetch || fetch;
-    var body = { contents: [{ parts: [{ text: 'Say this in a warm, natural, conversational voice: ' + String(o.text).slice(0, 1800) }] }],
+    // Only the words to say: an instruction in front of them gets read out too.
+    var body = { contents: [{ parts: [{ text: String(o.text).slice(0, 1800) }] }],
       generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: o.voice || 'Aoede' } } } } };
     var res = await f(base + '/v1beta/models/' + encodeURIComponent(o.model || TTS_MODEL) + ':generateContent',
       { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': o.key }, body: JSON.stringify(body), signal: o.signal });
@@ -252,6 +256,26 @@
     return { data: part.data, rate: m ? Number(m[1]) : 24000 };
   }
   var TTS_MODEL = 'gemini-3.8-flash-tts';
+
+  // The same voice, streamed: onChunk(base64 PCM, rate) is called as the audio arrives, so she starts speaking
+  // in under a second instead of after the whole answer has been made.
+  async function speakStream(o, onChunk) {
+    var base = String(o.base || PROVIDERS.gemini.base).replace(/\/+$/, ''), got = 0, errored = '';
+    var reader = S.sseEvents(function (ev) {
+      var j; try { j = JSON.parse(ev.data); } catch (e) { return; }
+      if (j.error) { errored = findMessage(j) || 'error'; return; }
+      ((j.candidates || [])[0] && (j.candidates[0].content || {}).parts || []).forEach(function (p) {
+        if (!p.inlineData || !p.inlineData.data) return;
+        var m = /rate=(\d+)/.exec(p.inlineData.mimeType || ''); got++;
+        onChunk(p.inlineData.data, m ? Number(m[1]) : 24000);
+      });
+    });
+    var body = { contents: [{ parts: [{ text: String(o.text).slice(0, 1800) }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: o.voice || 'Aoede' } } } } };
+    await postStream('gemini', base + '/v1beta/models/' + encodeURIComponent(o.model || TTS_MODEL) + ':streamGenerateContent?alt=sse', { 'x-goog-api-key': o.key }, body, reader, o.signal, o.fetch);
+    if (!got) throw fail(errored || 'No voice came back.', 0);
+    return got;
+  }
 
   // What was said in a short recording (base64 WAV), written out by Gemini. Much better than the browser's own
   // recognition with names, accents and a video playing in the background. Resolves to the text, '' for silence.
@@ -271,7 +295,7 @@
     return text.replace(/\s+/g, ' ').replace(/^["“]|["”]$/g, '').trim().slice(0, 2000);
   }
 
-  var api = { transcribe: transcribe, speak: speak, PROVIDERS: PROVIDERS, chat: chat, listModels: listModels, displayName: displayName, geminiBody: geminiBody };
+  var api = { transcribe: transcribe, speak: speak, speakStream: speakStream, PROVIDERS: PROVIDERS, chat: chat, listModels: listModels, displayName: displayName, geminiBody: geminiBody };
   if (typeof module !== 'undefined') module.exports = api;
   else { root.ISA = root.ISA || {}; root.ISA.providers = api; }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

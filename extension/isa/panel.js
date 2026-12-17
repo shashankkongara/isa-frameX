@@ -304,7 +304,7 @@
     });
   }
   function scrollDown() { ui.vChat.scrollTop = ui.vChat.scrollHeight; }
-  function addQuestion(text) { ui.vChat.appendChild(h('div', 'q', text)); scrollDown(); }
+  function addQuestion(text) { var q = h('div', 'q', text); ui.vChat.appendChild(q); scrollDown(); return q; }
   // Plain text with **bold** and "- " list lines, built node by node.
   function renderText(box, text) {
     clear(box);
@@ -527,19 +527,12 @@
         if (why === 'failed' && !audio) return quit('The microphone is not available here.');
         // Cancelled, or nothing was said: voice mode ends quietly rather than listening forever.
         if (why === 'cancelled' || (!t && !audio)) return quit('');
-        var go = function (words) {
-          transcribing = false; ui.input.value = ''; ui.input.placeholder = 'Ask Isa';
-          if (conversation && !voiceMode) return;                 // voice mode was switched off meanwhile
-          if (words) ask(words, conversation); else quit('');
-        };
-        if (!audio) return go(t);
-        // A short wait for the better transcript; the browser's words are used if it is slow or fails.
-        var done = false, late = setTimeout(function () { if (!done) { done = true; go(t); } }, 4000);
-        transcribing = true; ui.input.placeholder = 'Listening'; orbState('think'); if (conversation) voiceLabel('Thinking');
-        send({ isa: 'stt', audio: audio, hint: lastInfo ? [lastInfo.title, lastInfo.channel].filter(Boolean).join(', ') : '' }).then(function (r) {
-          if (done) return; done = true; clearTimeout(late); orbState('');
-          go(r && r.text ? r.text : t);
-        });
+        ui.input.value = '';
+        if (conversation && !voiceMode) return;                   // voice mode was switched off meanwhile
+        // Short commands ("pause") are done at once from the browser's words. Anything else goes with the
+        // recording, so the model that answers also hears exactly what was said.
+        if (t && ISA.commands.parse(t)) return ask(t, conversation);
+        ask(t, conversation, audio);
       }
     });
     if (!hearing) { duck(false); orbState(''); if (ui.mic) ui.mic.classList.remove('on'); if (conversation) setVoice(false); }
@@ -547,28 +540,43 @@
   // A quiet line in the chat that is not part of the conversation.
   function notice(text) { var n = h('div', 'a'); n.appendChild(h('p', 'err', text)); ui.vChat.appendChild(n); ui.panel.classList.remove('empty'); scrollDown(); }
   function sayAnswer(text) {
+    var again = function () { if (voiceMode && isOpen && !busy && !hearing) startListening(true); };
     text = ISA.speech.plain(text);
-    if (!text) { if (voiceMode && isOpen && !busy) startListening(true); return; }
-    var mine = talking = { stop: function () {} }, level = function (v) { if (ui.orb && talking === mine) ui.orb.level(v); };
-    var play = function (p) {
-      if (talking !== mine) { if (p) p.stop(); return; }
-      if (!p) { talking = null; if (voiceMode && isOpen && !busy) startListening(true); return; }
-      mine.stop = p.stop; duck(true); orbState('speak');
-      voiceLabel('Speaking');
-      p.done.then(function () {
-        if (talking !== mine) return;
-        talking = null; duck(false); if (!busy) orbState(''); if (ui.orb) ui.orb.level(0);
-        // Her turn is over: in voice mode it is yours again.
-        if (voiceMode && isOpen && !busy) startListening(true);
-      });
-    };
-    send({ isa: 'tts', text: text }).then(function (a) {
+    if (!text) return again();
+    var mine = talking = { id: 's' + (++askSeq), stop: function () {}, player: null, local: false };
+    var level = function (v) { if (ui.orb && talking === mine) ui.orb.level(v); };
+    var over = function () {
       if (talking !== mine) return;
-      play((a && a.data && ISA.speech.playPcm(a.data, a.rate, level)) || ISA.speech.sayLocal(text, level));
-    });
+      talking = null; duck(false); if (!busy) orbState(''); if (ui.orb) ui.orb.level(0);
+      again();                                       // her turn is over: in voice mode it is yours again
+    };
+    var started = function () { duck(true); orbState('speak'); voiceLabel('Speaking'); };
+    // The computer's own voice, when the natural one can't be had.
+    mine.fallback = function () {
+      if (talking !== mine || mine.local) return;
+      mine.local = true;
+      var p = ISA.speech.sayLocal(text, level);
+      if (!p) return over();
+      mine.stop = p.stop; started(); p.done.then(over);
+    };
+    // Pieces of her voice arrive over the port (see onPort) and play as they come.
+    mine.piece = function (data, rate) {
+      if (talking !== mine || mine.local) return;
+      if (!mine.player) { mine.player = ISA.speech.player(level); if (!mine.player) return mine.fallback(); mine.stop = mine.player.stop; started(); mine.player.done.then(over); }
+      mine.player.push(data, rate);
+    };
+    mine.last = function (ok) { if (talking !== mine || mine.local) return; if (mine.player && mine.player.pieces) mine.player.end(); else mine.fallback(); };
+    try { connect().postMessage({ t: 'say', id: mine.id, text: text }); } catch (e) { mine.fallback(); }
+    // Nothing after three seconds: don't leave her silent.
+    setTimeout(function () { if (talking === mine && !mine.player && !mine.local) mine.fallback(); }, 3000);
   }
   // Stops Isa talking.
-  function hush() { if (talking) { var t = talking; talking = null; t.stop(); duck(false); if (ui.orb) ui.orb.level(0); if (!busy) orbState(''); } }
+  function hush() {
+    if (!talking) return;
+    var t = talking; talking = null; t.stop();
+    try { if (port) port.postMessage({ t: 'hush' }); } catch (e) { /* gone */ }
+    duck(false); if (ui.orb) ui.orb.level(0); if (!busy) orbState('');
+  }
 
   // ---------- seeing the picture ----------
   // Questions that are plainly about what is on screen get the frame with the first request. For the
@@ -666,7 +674,13 @@
     return port;
   }
   function onPort(m) {
+    if (m && (m.t === 'audio' || m.t === 'audioEnd')) {
+      if (talking && talking.id === m.id) { if (m.t === 'audio') talking.piece(m.data, m.rate); else talking.last(m.ok); }
+      return;
+    }
     if (!busy || !m || m.id !== busy.id) return;
+    // The words of a spoken question, once they are known, replace the browser's rough guess in the chat.
+    if (m.t === 'heard') { if (m.text) { busy.q = m.text; busy.qEl.textContent = m.text; } return; }
     if (m.t === 'look') {
       // The model asked to see the frame.
       var lb = busy; lb.slot.status.textContent = 'Looking';
@@ -685,6 +699,8 @@
       var b = busy, res = m.result;
       inspected.unshift({ q: b.q, attempts: res.attempts || [], ok: res.ok, when: Date.now() }); inspected = inspected.slice(0, 10);
       if (view === 'inspect') renderInspect();
+      if (res.reply && typeof res.reply.heard === 'string') { if (res.reply.heard.trim()) { b.q = res.reply.heard.trim(); b.qEl.textContent = b.q; } delete res.reply.heard; }
+      if (!b.q) { b.q = 'Spoken question'; b.qEl.textContent = b.q; }
       if (!res.ok) return endTurn(b, { failed: res.error });
       runActions(res.reply.actions).then(function (notes) { endTurn(b, { reply: res.reply, sources: res.sources, model: res.model, notes: notes, image: res.looked ? b.image : null }); });
     } else if (m.t === 'error') endTurn(busy, { failed: m.message });
@@ -726,15 +742,15 @@
     return 'Thinking';
   }
 
-  function ask(text, spoken) {
+  function ask(text, spoken, audio) {
     if (busy) return;
     hush();
     show('chat');
     ui.panel.classList.remove('empty');
-    addQuestion(text); renderChips([]);
-    var b = busy = { id: 'a' + (++askSeq), q: text, slot: addAnswer(), spoken: !!spoken };
+    var qEl = addQuestion(text || '\u2026'); renderChips([]);
+    var b = busy = { id: 'a' + (++askSeq), q: text, qEl: qEl, slot: addAnswer(), spoken: !!spoken };
     // Short commands are done on the spot, without the model.
-    var quick = ISA.commands.parse(text);
+    var quick = text ? ISA.commands.parse(text) : null;
     if (quick) {
       return runActions(quick.actions).then(function (notes) {
         endTurn(b, { reply: { answer: notes.length ? notes.join(' ') : quick.say, moments: [], actions: quick.actions, follow_ups: [] }, quick: true });
@@ -755,7 +771,7 @@
         var go = function (img) {
           if (busy !== b) return;
           b.image = img || null;
-          try { connect().postMessage({ t: 'ask', id: b.id, question: text, context: ctx, history: history, breakMode: mode, image: b.image }); }
+          try { connect().postMessage({ t: 'ask', id: b.id, question: text, context: ctx, history: history, breakMode: mode, image: b.image, audio: audio || '', hint: [ctx.title, ctx.channel].filter(Boolean).join(', ') }); }
           catch (e) { port = null; endTurn(b, { failed: 'The extension was updated. Reload the page.' }); }
         };
         if (VISUAL.test(text)) { b.slot.status.textContent = 'Looking'; return grabFrame().then(go); }

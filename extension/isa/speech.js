@@ -125,6 +125,46 @@
     } catch (e) { return null; }
   }
 
+  // Plays 16-bit mono PCM that arrives in pieces, back to back with no gaps. push() each piece, end() after the
+  // last one. onLevel(0..1) follows the loudness. `done` resolves when the last piece has been heard (or stop()).
+  function player(onLevel) {
+    var AC = root.AudioContext || root.webkitAudioContext;
+    if (!AC) return null;
+    try { ctx = ctx || new AC(); if (ctx.state === 'suspended') ctx.resume(); } catch (e) { return null; }
+    var an = ctx.createAnalyser(), data = new Uint8Array(256), raf = 0, next = 0, live = 0, ended = false, over = false, finish, carry = '';
+    var sources = [], done = new Promise(function (r) { finish = r; });
+    an.fftSize = 256; an.connect(ctx.destination);
+    function meter() {
+      an.getByteTimeDomainData(data);
+      var peak = 0; for (var k = 0; k < data.length; k++) peak = Math.max(peak, Math.abs(data[k] - 128));
+      if (onLevel) onLevel(Math.min(1, peak / 70));
+      raf = root.requestAnimationFrame(meter);
+    }
+    function close() { if (over) return; over = true; root.cancelAnimationFrame(raf); if (onLevel) onLevel(0); try { an.disconnect(); } catch (e) { /* gone */ } finish(); }
+    return {
+      pieces: 0,
+      push: function (b64, rate) {
+        if (over) return;
+        try {
+          // A piece can end in the middle of a sample: the odd byte waits for the next piece.
+          var bin = carry + root.atob(b64); carry = bin.length % 2 ? bin.slice(-1) : ''; var n = bin.length >> 1;
+          if (!n) return;
+          var buf = ctx.createBuffer(1, n, rate || 24000), ch = buf.getChannelData(0);
+          for (var i = 0; i < n; i++) { var v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); ch[i] = (v >= 32768 ? v - 65536 : v) / 32768; }
+          var src = ctx.createBufferSource(); src.buffer = buf; src.connect(an);
+          // The first piece starts a moment from now; each later one starts exactly where the last one stops.
+          if (next < ctx.currentTime + 0.03) next = ctx.currentTime + (this.pieces ? 0.03 : 0.06);
+          src.start(next); next += buf.duration; live++; this.pieces++; sources.push(src);
+          src.onended = function () { live--; if (ended && live <= 0) close(); };
+          if (!raf) meter();
+        } catch (e) { /* a bad piece is skipped */ }
+      },
+      end: function () { ended = true; if (live <= 0) close(); },
+      stop: function () { sources.forEach(function (s) { try { s.onended = null; s.stop(); } catch (e) { /* ended */ } }); close(); },
+      done: done
+    };
+  }
+
   // The computer's own voice, picking the most natural one it has for the language.
   function sayLocal(text, onLevel) {
     var syn = root.speechSynthesis; if (!syn || !root.SpeechSynthesisUtterance) return null;
@@ -141,7 +181,7 @@
     return { stop: function () { try { syn.cancel(); } catch (e) { /* nothing playing */ } finish(); }, done: done };
   }
 
-  var api = { canListen: canListen, listen: listen, plain: plain, playPcm: playPcm, sayLocal: sayLocal };
+  var api = { canListen: canListen, listen: listen, plain: plain, playPcm: playPcm, player: player, sayLocal: sayLocal };
   if (typeof module !== 'undefined') module.exports = api;
   else { root.ISA = root.ISA || {}; root.ISA.speech = api; }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

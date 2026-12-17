@@ -27,7 +27,9 @@
     '- "answer": what you say. Do not write times or timestamps in it; put them in "moments".',
     '- "moments": parts of the video worth jumping to, as {"seconds", "label"}. Use the transcript\'s times. Never a time past the end of the video. Empty when none fit.',
     '- "actions": what the player should do now, as {"type", "value", "text"}; send value 0 and text "" when an action does not use them. Apart from "look", use them only when the person asks for something to happen ("pause", "go to the part where", "skip the intro", "faster", "turn on subtitles", "fill the screen"). Seek with {"type":"seek","value":<seconds from the start>}. When you act, "answer" is a few words saying what you did.',
-    '- "follow_ups": up to three short questions the person might ask next, or an empty list.'
+    '- "follow_ups": up to three short questions the person might ask next, or an empty list.',
+    '- When the question is a recording: the reply has one more field first, "heard", with the exact words the person says. The video may be playing quietly in the background of the recording; that is not the question. If no question can be made out, "heard" is "" and "answer" is "I didn\'t catch that."',
+    '- A spoken question gets a spoken answer: keep it to one to three sentences that sound natural read aloud, with no lists.'
   ].join('\n');
 
   function describe(ctx) {
@@ -100,12 +102,14 @@
       messages.push(m);
       messages.push({ role: 'assistant', content: h.a });
     });
-    var base = describe(o.context) + '\n\nQUESTION\n' + o.question;
+    var asked = o.audio ? 'The question is spoken in the attached recording.' + (o.question ? ' The browser\'s rough guess at the words: "' + o.question + '". Trust the recording over the guess.' : '') : o.question;
+    var base = describe(o.context) + '\n\nQUESTION\n' + asked;
     var ask1 = { role: 'user', content: base + (o.image ? WITH_PICTURE : '') };
     if (o.image) ask1.image = o.image;
+    if (o.audio) ask1.audio = o.audio;
     messages.push(ask1);
 
-    var attempts = [], sources = [], ctx = { duration: o.context && o.context.duration };
+    var attempts = [], sources = [], ctx = { duration: o.context && o.context.duration, voice: !!o.audio };
     var looked = !!o.image, failures = 0;
     for (var n = 1; n <= 3; n++) {
       var raw = '';

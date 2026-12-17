@@ -322,8 +322,9 @@ const CAPTIONS = JSON.stringify({ events: [
       const Fake = function () { globalThis.__rec = this; this.start = () => { this.started = true; }; this.abort = () => { this.aborted = true; }; };
       ['SpeechRecognition', 'webkitSpeechRecognition'].forEach((n) => Object.defineProperty(globalThis, n, { value: Fake, configurable: true, writable: true }));
       globalThis.__hear = (text, final) => globalThis.__rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: !!final })] });
-      const real = ISA.speech.playPcm;
-      ISA.speech.playPcm = (d, rate, lvl) => { const p = real(d, rate, lvl); globalThis.__played.push({ bytes: d.length, rate, ok: !!p }); return p; };
+      const real = ISA.speech.player;
+      ISA.speech.player = (lvl) => { const p = real(lvl), push = p.push, rec = { bytes: 0, rate: 0, ok: true, pieces: 0 }; globalThis.__played.push(rec);
+        p.push = function (d, rate) { rec.bytes += d.length; rec.rate = rate; rec.pieces++; return push.call(p, d, rate); }; return p; };
     })()`);
     await setup({ provider: 'gemini', keys: { gemini: 'k-test' }, bases: { gemini: stub.url }, models: { gemini: 'gemini-3.8-flash' } });
     await pg3.evaluate("document.querySelector('video').muted=false; document.querySelector('video').volume=0.8");
@@ -347,9 +348,13 @@ const CAPTIONS = JSON.stringify({ events: [
     assert.deepStrictEqual(await qs(), ['What did Dr. Okonkwo-Reyes just say?'], 'one message, in the model\'s better wording');
     assert.strictEqual((await inExt('__played')).length, 0, 'dictation is never read out');
     assert.strictEqual(await root3(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.panel').classList.contains('voice')), false);
-    const stt = stub.log.filter((l) => /:generateContent$/.test(l.url) && JSON.stringify(l.body).includes('audio/wav')).pop();
-    assert(stt && stt.body.contents[0].parts[0].inlineData.data.length > 8000 && /Between the Tides, Low Water Films/.test(stt.body.contents[0].parts[1].text), 'the recording and the video\'s name went to the model');
-    const wavHead = Buffer.from(stt.body.contents[0].parts[0].inlineData.data.slice(0, 64), 'base64'); assert(wavHead.slice(0, 4).toString() === 'RIFF' && wavHead.readUInt32LE(24) === 16000 && wavHead.readUInt16LE(22) === 1, 'a 16 kHz mono WAV');
+    // One request did both: it carried the recording, and its reply said what was heard.
+    const heardReq = stub.log.filter((l) => /streamGenerateContent/.test(l.url) && JSON.stringify(l.body).includes('audio/wav')).pop();
+    const partsSent = heardReq.body.contents[heardReq.body.contents.length - 1].parts;
+    assert(partsSent[0].inlineData.data.length > 8000 && /spoken in the attached recording/.test(partsSent[partsSent.length - 1].text) && /rough guess at the words: "Hey how are you"/.test(partsSent[partsSent.length - 1].text));
+    assert.deepStrictEqual(heardReq.body.generationConfig.responseJsonSchema.required, ['heard', 'answer', 'moments', 'actions', 'follow_ups']);
+    assert.strictEqual(stub.log.filter((l) => /:generateContent$/.test(l.url)).length, 0, 'no separate transcription request');
+    const wavHead = Buffer.from(partsSent[0].inlineData.data.slice(0, 64), 'base64'); assert(wavHead.slice(0, 4).toString() === 'RIFF' && wavHead.readUInt32LE(24) === 16000 && wavHead.readUInt16LE(22) === 1, 'a 16 kHz mono WAV');
     await pg3.waitForFunction("document.querySelector('video').volume > 0.75", null, { timeout: 5000 });
     step('dictation: Send while the mic is on gives one message (not two), answered in text only');
     // Typed questions are silent too.
@@ -362,10 +367,11 @@ const CAPTIONS = JSON.stringify({ events: [
     assert.strictEqual(await pg3.locator('#isa-ask-host .vlabel').textContent(), 'Listening'); assert.strictEqual(await orb3.getAttribute('aria-pressed'), 'true');
     await inExt("__hear('Catch me up', true)");
     await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.vlabel').textContent === 'Speaking', null, { timeout: 12000 });
+    await pg3.waitForTimeout(400);
     let played = await inExt('__played');
-    assert(played.length === 1 && played[0].ok && played[0].rate === 24000 && played[0].bytes > 20000, 'the answer was spoken with the provider\'s voice: ' + JSON.stringify(played));
-    const tts = stub.log.filter((l) => /:generateContent$/.test(l.url) && !JSON.stringify(l.body).includes('audio/wav')).pop();
-    assert(tts && /gemini-3.8-flash-tts/.test(tts.url) && /Tide pools form where rock traps the tide\.$/.test(tts.body.contents[0].parts[0].text) && !/\[\d+\]|\{/.test(tts.body.contents[0].parts[0].text));
+    assert(played.length === 1 && played[0].rate === 24000 && played[0].pieces === 3 && played[0].bytes > 40000, 'the answer was spoken with the provider\'s voice, streamed in pieces: ' + JSON.stringify(played));
+    const tts = stub.log.filter((l) => /gemini-3.8-flash-tts:streamGenerateContent/.test(l.url)).pop();
+    assert(tts && tts.body.contents[0].parts[0].text === '[Test server] You are 12 minutes in. Tide pools form where rock traps the tide.', 'only the answer\'s words are sent to be spoken');
     await inExt('__rec = null');
     await pg3.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelector('.vlabel').textContent === 'Listening', null, { timeout: 6000 });
     assert(await inExt('!!__rec'), 'after speaking she listens again without a click');
