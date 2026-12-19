@@ -168,7 +168,7 @@ const CAPTIONS = JSON.stringify({ events: [
     assert(tags.includes('JSON \u2713 valid') && tags[tags.length - 1] === 'JSON \u2713 valid after 1 retry', JSON.stringify(tags));
     await pg.locator('#isa-ask-host .jtag').last().click();
     const jb = await pg.locator('#isa-ask-host .jbody').last().textContent();
-    assert(/Reply 1: rejected \(broken on purpose\)/.test(jb) && /Reply 2: valid/.test(jb) && /"answer": "/.test(jb), jb);
+    assert(/Request 1: reply rejected \(broken on purpose\)/.test(jb) && /Request 2: reply valid/.test(jb) && /Sent to the model/.test(jb) && /"answer": "/.test(jb), jb.slice(0, 200));
     if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'isa-json-tag.png') });
     step('chat: each answer has a JSON tag (valid / valid after 1 retry) that opens the JSON');
 

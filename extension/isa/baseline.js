@@ -98,6 +98,7 @@
     'gemini-3.6-flash': { input: 0.75, output: 3.75 },
     'gemini-4-hydrogen': { input: 1.50, output: 7.50 },
     'gemini-helium': { input: 1.50, output: 7.50 },
+    'gemini-4-helium': { input: 1.50, output: 7.50 },
     'gemini-4-neon': { input: 3.00, output: 15.00 },
     'gemini-4-carbon': { input: 4.00, output: 20.00 },
     'gemini-3.1-pro-preview': { input: 2.00, output: 12.00 },
@@ -112,7 +113,8 @@
   };
   function price(provider, model) {
     if (provider === 'ollama') return { input: 0, output: 0, note: 'runs on your computer' };
-    return PRICES[String(model).replace(/^models\//, '')] || null;
+    var id = String(model).replace(/^models\//, '');
+    return PRICES[id] || null;
   }
   function cost(provider, model, usage) {
     var p = price(provider, model);

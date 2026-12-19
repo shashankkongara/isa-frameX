@@ -78,7 +78,7 @@ const CAPTIONS = JSON.stringify({ events: [
     let jumps = 0; for (let i = 1; i < ws.length; i++) if (ws[i][2] - ws[i - 1][2] > 120) jumps++;
     assert.strictEqual(jumps, 0, 'no jump in width');
     step('Compare widens the panel to the left over ' + mids.length + ' frames (' + Math.round(narrow.width) + ' to ' + Math.round(wide.width) + ' px), right edge fixed');
-    await pg.waitForFunction(S('#isa-cmp-a') + ' && ' + S('#isa-cmp-a') + '.value==="gemini|gemini-3.8-flash" && ' + S('#isa-cmp-b') + '.value==="gemini|gemini-3.5-flash-lite"');
+    await pg.waitForFunction(S('#isa-cmp-a') + ' && ' + S('#isa-cmp-a') + '.dataset.value==="gemini|gemini-3.8-flash" && ' + S('#isa-cmp-b') + '.dataset.value==="gemini|gemini-3.5-flash-lite"');
     assert.strictEqual(await pg.evaluate(S('.orbwrap') + '.offsetHeight'), 0);
     assert.strictEqual(await pg.evaluate(S('#isa-q') + '.placeholder'), 'Ask both models');
     await shot(pg, 'cmp-1-empty.png');
@@ -87,12 +87,13 @@ const CAPTIONS = JSON.stringify({ events: [
     // --- one question, two answers, streamed, with time, tokens, cost, JSON check
     const before = stub.log.length;
     await pg.locator('#isa-q').fill('Mute it.'); await pg.keyboard.press('Enter');
-    await pg.waitForFunction(S('.cround') + ' && ' + S('.cround') + '.querySelectorAll(".ccost").length===2', null, { timeout: 15000 });
-    const cols = await pg.evaluate(() => [...document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.ccol')].map((c) => ({ head: c.querySelector('.chead').innerText, body: c.querySelector('.cbody').innerText, stats: c.querySelector('.cstats').innerText, tag: (c.querySelector('.jtag') || {}).innerText })));
+    await pg.waitForFunction(S('.cround') + ' && ' + S('.cround') + '.querySelectorAll(".cm.cost").length===2', null, { timeout: 15000 });
+    const cols = await pg.evaluate(() => { const r = document.getElementById('isa-ask-host').shadowRoot.querySelector('.cround'); return ['sa', 'sb'].map((k) => ({ head: r.querySelector('.ccell.top.' + k).innerText, body: r.querySelector('.ccell.mid.' + k).innerText, stats: r.querySelector('.ccell.bot.' + k + ' .cmetrics').innerText, tag: (r.querySelector('.ccell.bot.' + k + ' .jtag') || {}).innerText, statsTop: Math.round(r.querySelector('.ccell.bot.' + k).getBoundingClientRect().top) })); });
+    assert.strictEqual(cols[0].statsTop, cols[1].statsTop, 'numbers on the same line');
     assert(/Gemini 3.8 Flash/.test(cols[0].head) && /3.5 Flash Lite/.test(cols[1].head), JSON.stringify(cols));
     assert(/Muted/.test(cols[0].body) && /Muted/.test(cols[1].body), JSON.stringify(cols));
     assert(/Would do: mute/.test(cols[0].body), cols[0].body);
-    assert(cols.every((c) => /s total/.test(c.stats) && /tokens/.test(c.stats) && /\$|free/.test(c.stats)), JSON.stringify(cols));
+    assert(cols.every((c) => /TOTAL\s+[\d.]+ s/i.test(c.stats) && /TOKENS\s+[\d,]+ \/ \d+/i.test(c.stats) && /\$/.test(c.stats)), JSON.stringify(cols));
     assert.strictEqual(cols[0].tag, 'JSON \u2713 valid'); assert.strictEqual(cols[1].tag, 'JSON \u2713 valid after 1 retry');
     assert.strictEqual(stub.log.length - before, 3, '1 + 2 requests');
     assert.deepStrictEqual(await pg.evaluate('window.__calls.filter(c=>/mute|vol/.test(c))'), []);
@@ -102,15 +103,30 @@ const CAPTIONS = JSON.stringify({ events: [
     assert(badges.includes('Cheaper'), JSON.stringify(badges));
     await shot(pg, 'cmp-2-answers.png');
     step('one question: both answer side by side, with the frame, stats ' + JSON.stringify(cols.map((c) => c.stats)) + ', badges ' + JSON.stringify(badges) + ', JSON valid / valid after 1 retry, player untouched');
-    await pg.locator('#isa-ask-host .ccol >> nth=1 >> .jtag').click();
-    assert(/Reply 1: rejected/.test(await pg.locator('#isa-ask-host .ccol >> nth=1 >> .jbody').innerText()));
-    step('the retry tag opens both replies and the error');
+    await pg.locator('#isa-ask-host .ccell.bot.sb .jtag').click();
+    const jb = await pg.locator('#isa-ask-host .cjslot.sb .jbody').innerText();
+    assert(/Request 1: reply rejected/.test(jb) && /Request 2: reply valid/.test(jb) && /Sent to the model · 3 messages/.test(jb), jb.split('\n').filter((l) => /Request|Sent|Reply/.test(l)).join(' | '));
+    await pg.locator('#isa-ask-host .cjslot.sb .jbody .jtitle >> nth=2').click();
+    const sent = await pg.locator('#isa-ask-host .cjslot.sb .jbody .jraw >> nth=2').innerText();
+    assert(/"role": "assistant"/.test(sent) && /Your reply was rejected/.test(sent) && /picture of the frame/.test(sent), sent.slice(0, 300));
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'https://www.youtube.com' });
+    await pg.locator('#isa-ask-host .cjslot.sb .jbody .jblock >> nth=3 >> .ccopy').click();
+    const clip1 = await pg.evaluate(() => navigator.clipboard.readText());
+    assert(/"answer"/.test(clip1), clip1.slice(0, 100));
+    step('the retry tag opens each request (whole conversation, frame named) and reply; Copy puts the JSON on the clipboard');
 
     // --- switch a model, stop half way, use in chat
-    await pg.locator('#isa-cmp-b').selectOption('gemini|gemini-test-stub');
+    await pg.locator('#isa-cmp-b').click();
+    await pg.waitForFunction(S('.cmenu.open'));
+    assert.strictEqual(await pg.evaluate(S('.cmenu .copt.on') + '.dataset.value'), 'gemini|gemini-3.5-flash-lite');
+    await pg.keyboard.press('ArrowDown'); await pg.keyboard.press('Escape');
+    await pg.waitForFunction('!' + S('.cmenu.open') + ' && ' + S('.panel') + '.classList.contains("wide")');
+    await pg.locator('#isa-cmp-b').click(); await pg.waitForFunction(S('.cmenu.open'));
+    await pg.locator('#isa-ask-host .copt[data-value="gemini|gemini-test-stub"]').click();
+    await pg.waitForFunction(S('#isa-cmp-b') + '.dataset.value==="gemini|gemini-test-stub"');
     const st = await sw.evaluate(() => new Promise((r) => chrome.storage.local.get('isaCompare', (o) => r(o.isaCompare))));
     assert.strictEqual(st.picks[1].model, 'gemini-test-stub');
-    await pg.locator('#isa-ask-host .ccol >> nth=1 >> .cuse').click();
+    await pg.locator('#isa-ask-host .ccell.bot.sb .cuse').click();
     await pg.waitForFunction(() => new Promise((r) => chrome.runtime ? r(true) : r(true)));
     const s2 = await sw.evaluate(() => new Promise((r) => chrome.storage.local.get('isaSettings', (o) => r(o.isaSettings))));
     assert.strictEqual(s2.models.gemini, 'gemini-3.5-flash-lite');
@@ -133,6 +149,31 @@ const CAPTIONS = JSON.stringify({ events: [
     assert.strictEqual(await pg.evaluate(S('#isa-q') + '.placeholder'), 'Ask Isa');
     step('Clear empties Compare; Escape goes back to the chat at its own size');
 
+    // --- the site taking focus while you type (Netflix does this): the keys stay in the panel
+    await pg.locator('#isa-q').click(); await pg.keyboard.type('abc');
+    const keysBefore = (await pg.evaluate('window.__siteKeys')).length;
+    await pg.evaluate(() => { const p = document.getElementById('movie_player'); p.tabIndex = 0; p.focus(); });
+    await pg.keyboard.type(' de');
+    assert.strictEqual(await pg.locator('#isa-q').inputValue(), 'abc de');
+    assert.strictEqual((await pg.evaluate('window.__siteKeys')).length, keysBefore, 'the site saw no keys');
+    await pg.locator('#isa-q').fill('');
+    step('when the site takes focus mid-typing, focus comes back and no key reaches the player');
+
+    // --- chat: a later question's JSON shows the whole conversation sent with it
+    await pg.locator('#isa-ask-host button[aria-label="New chat"]').click();
+    for (const q of ['Catch me up', 'What is a tide pool?', 'And the limpets?']) {
+      await pg.locator('#isa-q').fill(q); await pg.keyboard.press('Enter');
+      await pg.waitForFunction((n) => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.view.on .jtag').length === n && document.getElementById('isa-ask-host').shadowRoot.querySelector('.send').getAttribute('aria-label') === 'Send', ['Catch me up', 'What is a tide pool?', 'And the limpets?'].indexOf(q) + 1);
+    }
+    await pg.locator('#isa-ask-host .view.on .jtag >> nth=2').click();
+    const third = await pg.locator('#isa-ask-host .view.on .jbody >> nth=2').innerText();
+    assert(/Sent to the model · 5 messages/.test(third), third.slice(0, 200));
+    await pg.locator('#isa-ask-host .view.on .jbody >> nth=2 >> .jtitle >> nth=0').click();
+    const conv = await pg.locator('#isa-ask-host .view.on .jbody >> nth=2 >> .jraw >> nth=0').innerText();
+    assert(/"model": "Gemini 3.8 Flash"/.test(conv) && /"content": "Catch me up"/.test(conv) && /What is a tide pool\?/.test(conv) && /"role": "system"|"system":/.test(conv), conv.slice(0, 300));
+    await shot(pg, 'cmp-4-json-chat.png');
+    step('the third question\'s JSON holds the earlier questions and answers (5 messages) and the model; each block has Copy');
+
     // --- History: delete one chat, clear all with a second tap
     for (const q of ['Catch me up', 'What did they just say?']) {
       await pg.locator('#isa-ask-host button[aria-label="New chat"]').click();
@@ -140,17 +181,17 @@ const CAPTIONS = JSON.stringify({ events: [
       await pg.waitForFunction(S('.send') + '.getAttribute("aria-label")==="Send" && ' + S('.jtag'));
     }
     await pg.locator('#isa-ask-host button[aria-label="History"]').click();
-    await pg.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.hrow').length === 2);
+    await pg.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.hrow').length === 3);
     await shot(pg, 'cmp-3-history.png');
     await pg.locator('#isa-ask-host .hrow >> nth=1').hover();
     await pg.locator('#isa-ask-host .hrow >> nth=1 >> .del').click();
-    await pg.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.hrow').length === 1);
+    await pg.waitForFunction(() => document.getElementById('isa-ask-host').shadowRoot.querySelectorAll('.hrow').length === 2);
     let saved = await sw.evaluate(() => new Promise((r) => chrome.storage.local.get('isaChats', (o) => r(o.isaChats))));
-    assert.strictEqual(saved.length, 1); assert.strictEqual(saved[0].turns[0].q, 'What did they just say?');
+    assert.strictEqual(saved.length, 2); assert(saved.every((c) => c.turns[0].q !== 'Catch me up' || c.turns.length === 3), 'the right chat went');
     step('a chat can be deleted from History');
     await pg.locator('#isa-ask-host .clearall').click();
     assert.strictEqual(await pg.locator('#isa-ask-host .clearall').innerText(), 'Clear all chats?');
-    assert.strictEqual(await pg.locator('#isa-ask-host .hrow').count(), 1);
+    assert.strictEqual(await pg.locator('#isa-ask-host .hrow').count(), 2);
     await pg.locator('#isa-ask-host .clearall').click();
     await pg.waitForFunction(() => /No chats yet/.test(document.getElementById('isa-ask-host').shadowRoot.querySelector('.view.on').textContent));
     saved = await sw.evaluate(() => new Promise((r) => chrome.storage.local.get('isaChats', (o) => r(o.isaChats))));

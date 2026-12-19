@@ -120,6 +120,8 @@
       var raw = '';
       // A provider that starts its reply over (after a web search, or a refused search) says so.
       var reset = function () { raw = ''; };
+      // Exactly what this request sends (pictures and recordings named, not copied), for the JSON view.
+      var request = { system: SYSTEM, messages: messages.map(function (m) { var x = { role: m.role, content: m.content }; if (m.image) x.image = '[picture of the frame, ' + m.image.mime + ']'; if (m.audio) x.audio = '[recording of the question]'; return x; }) };
       var res = await o.call(messages, function (d) { if (firstMs == null) firstMs = Math.round(now() - t0); raw += d; var a = stream.partialAnswer(raw); if (a) emit('delta', { answer: a }); }, reset);
       if (res.usage) { usage.known = true; usage.input += res.usage.input || 0; usage.output += res.usage.output || 0; }
       raw = res.text != null ? res.text : raw;
@@ -127,7 +129,7 @@
       var breakNow = o.breakMode && (failures === 0 || o.breakMode === 'both');
       if (breakNow) raw = damage(raw, o.breakMode, ctx);
       var c = schema.check(raw, ctx);
-      attempts.push({ n: attempts.length + 1, raw: raw, ok: c.ok, error: c.ok ? '' : c.error, damaged: breakNow ? o.breakMode : '' });
+      attempts.push({ n: attempts.length + 1, raw: raw, ok: c.ok, error: c.ok ? '' : c.error, damaged: breakNow ? o.breakMode : '', request: request });
       if (c.ok) {
         var wants = c.value.actions.some(function (a) { return a.type === 'look'; });
         c.value.actions = c.value.actions.filter(function (a) { return a.type !== 'look'; });

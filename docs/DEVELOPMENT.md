@@ -251,6 +251,15 @@ Not built: suggestions that appear over the video by themselves.
   the player; moments can still be clicked. Cost uses `ISA.baseline.price()` (the price table lives in baseline.js).
 - Model menus list every provider with a key, minus models that can't chat (`NOT_CHAT`: image, TTS, transcribe, live,
   robotics...). Picks and the Frame switch are kept in `isaCompare` in storage.
+- 1.16: answer and numbers are separate rows of one grid (model / answer / First text, Total, Tokens, Cost), so the
+  numbers line up whatever the answer length; a JSON opens in a full-width row under both columns. Model menus are
+  our own (`modelMenu`, `.cmenu`): arrow keys must be handled in `onKey`, because the window key guard stops key
+  events before they reach elements in the panel (a menu's own keydown never fires, and the page scrolled).
+- Netflix moves focus to its player while you type: the input's blur handler puts focus back unless the mouse
+  went down outside the panel, and a key that lands outside within 1.5 s of typing is put into the input.
+- The JSON view shows each request as sent (`attempt.request`: system, every message so far, pictures named) and
+  the reply, each with Copy. In Compare, a model that asks to look gets one frame from the panel (`lookOnce`).
+- Compare has dictation (mic; Gemini writes the recording out again) and Read aloud per answer.
 - History rows have a delete button; "Clear all" needs a second tap. The Reply inspector has "Clear replies".
 - Views fade up when switched (`.view.on` animation). The old Baseline page and its `bench` port are gone; the
   terminal tool `tools/baseline.js` remains.

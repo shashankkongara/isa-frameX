@@ -24,11 +24,27 @@
         e.preventDefault(); e.stopImmediatePropagation(); toggle(); return;
       }
       // Only real key presses: a key sent by a script (FrameX asking Netflix for its stats) passes through.
-      if (!e.isTrusted || !host || !isOpen || !e.composedPath || e.composedPath().indexOf(host) === -1) return;
+      if (!e.isTrusted || !host || !isOpen || !e.composedPath) return;
+      if (e.composedPath().indexOf(host) === -1) {
+        // Typing a moment ago and the site took focus in between: the key still belongs to the panel.
+        if (Date.now() - lastTyped > 1500 || Date.now() - outsideDown < 600 || shadow.activeElement || !ui.input || e.metaKey || e.ctrlKey) return;
+        e.stopImmediatePropagation(); e.preventDefault();
+        if (type !== 'keydown') return;
+        try { ui.input.focus({ preventScroll: true }); } catch (x) { /* gone */ }
+        if (e.key.length === 1) { var at = ui.input.selectionStart != null ? ui.input.selectionStart : ui.input.value.length; ui.input.value = ui.input.value.slice(0, at) + e.key + ui.input.value.slice(ui.input.selectionEnd != null ? ui.input.selectionEnd : at); ui.input.selectionStart = ui.input.selectionEnd = at + 1; }
+        else if (e.key === 'Backspace') { ui.input.value = ui.input.value.slice(0, -1); }
+        else if (e.key === 'Enter') submit();
+        lastTyped = Date.now();
+        return;
+      }
       e.stopImmediatePropagation();
-      if (type === 'keydown') onKey(e);
+      if (type === 'keydown') { if (e.composedPath()[0] === ui.input) lastTyped = Date.now(); onKey(e); }
     }, true);
   });
+
+  // The last time the mouse went down outside the panel: focus leaving the panel then is the person's doing.
+  var outsideDown = 0, lastTyped = 0;
+  window.addEventListener('pointerdown', function (e) { if (!host || e.composedPath().indexOf(host) === -1) { outsideDown = Date.now(); closeMenu(); } }, true);
 
   // ---------- small helpers ----------
   function h(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
@@ -128,6 +144,13 @@
     var bar = ui.bar = h('div', 'bar');
     ui.input = h('input'); ui.input.type = 'text'; ui.input.id = 'isa-q'; ui.input.placeholder = 'Ask Isa'; ui.input.autocomplete = 'off';
     ui.input.setAttribute('aria-label', 'Ask Isa'); ui.input.maxLength = 2000;
+    // Netflix moves focus back to its player now and then (when its controls show or hide). While you type here,
+    // focus is put straight back, so the next key is not taken as a player shortcut (space would play the video).
+    ui.input.addEventListener('blur', function (e) {
+      if (!isOpen || (view !== 'chat' && view !== 'compare') || Date.now() - outsideDown < 600 || !document.hasFocus()) return;
+      if (e.relatedTarget && shadow.contains(e.relatedTarget)) return;
+      setTimeout(function () { if (isOpen && !shadow.activeElement && Date.now() - outsideDown > 600) try { ui.input.focus({ preventScroll: true }); } catch (x) { /* gone */ } }, 0);
+    });
     ui.send = h('button', 'send'); ui.send.type = 'button';
     ui.send.addEventListener('click', function () { if (view === 'compare') { if (cmpBusy) cmpStop(); else submit(); } else if (busy) stop(); else submit(); });
     bar.appendChild(ui.input);
@@ -143,6 +166,7 @@
     syncSend();
 
     shadow.appendChild(panel);
+    shadow.addEventListener('pointerdown', function (e) { if (ui.openMenu && e.composedPath().indexOf(ui.openMenu.menu) === -1 && e.composedPath().indexOf(ui.openMenu.btn) === -1) closeMenu(); }, true);
     // Clicks and scrolling in the panel are the panel's own: the player underneath must not pause or seek.
     ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'wheel', 'contextmenu', 'touchstart', 'touchend'].forEach(function (t) {
       host.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
@@ -218,7 +242,6 @@
     ui.panel.classList.toggle('wide', v === 'compare');
     ui.input.placeholder = v === 'compare' ? 'Ask both models' : 'Ask Isa';
     ui.bar.style.display = v === 'chat' || v === 'compare' ? '' : 'none';
-    if (ui.mic) ui.mic.style.display = v === 'compare' ? 'none' : '';
     ui.chips.style.display = v === 'chat' ? '' : 'none';
     ui.panel.classList.toggle('empty', v === 'chat' && !chat.turns.length && !busy);
     if (v === 'history') renderHistory();
@@ -393,13 +416,32 @@
     var ok = !turn.failed, label = ok ? (c.length > 1 ? 'JSON \u2713 valid after 1 retry' : 'JSON \u2713 valid') : 'JSON \u2717 rejected twice';
     var tag = h('button', 'jtag ' + (ok ? (c.length > 1 ? 'retry' : 'good') : 'bad'), label); tag.type = 'button'; tag.setAttribute('aria-expanded', 'false');
     var body = h('div', 'jbody'); body.style.display = 'none';
-    c.forEach(function (a, i) {
-      body.appendChild(h('div', 'jline ' + (a.ok ? 'good' : 'bad'), 'Reply ' + (i + 1) + ': ' + (a.ok ? 'valid' : 'rejected') + (a.damaged ? ' (broken on purpose)' : '') + (a.error ? ' \u00b7 ' + a.error : '')));
-      var raw = a.raw; try { raw = JSON.stringify(JSON.parse(a.raw), null, 2); } catch (e) { /* shown as it came */ }
-      body.appendChild(h('pre', 'jraw', raw || '(empty)'));
-    });
-    tag.addEventListener('click', function () { var on = body.style.display === 'none'; body.style.display = on ? '' : 'none'; tag.setAttribute('aria-expanded', on ? 'true' : 'false'); if (on) scrollDown(); });
+    var built = false;
+    // Built on first open: what was sent (the whole conversation so far, as the model got it) and what came back.
+    function build() {
+      built = true;
+      c.forEach(function (a, i) {
+        body.appendChild(h('div', 'jline ' + (a.ok ? 'good' : 'bad'), 'Request ' + (i + 1) + ': reply ' + (a.ok ? 'valid' : 'rejected') + (a.damaged ? ' (broken on purpose)' : '') + (a.error ? ' \u00b7 ' + a.error : '')));
+        if (a.request) {
+          var req = typeof a.request === 'string' ? a.request : JSON.stringify(Object.assign(turn.model ? { model: turn.model } : {}, a.request), null, 2);
+          var turns = typeof a.request === 'object' && a.request.messages ? a.request.messages.length : 0;
+          body.appendChild(jblock('Sent to the model' + (turns ? ' \u00b7 ' + turns + ' message' + (turns > 1 ? 's' : '') : ''), req, true));
+        }
+        var raw = a.raw; try { raw = JSON.stringify(JSON.parse(a.raw), null, 2); } catch (e) { /* shown as it came */ }
+        body.appendChild(jblock('Reply', raw || '(empty)', false));
+      });
+    }
+    tag.addEventListener('click', function () { if (!built) build(); var on = body.style.display === 'none'; body.style.display = on ? '' : 'none'; tag.setAttribute('aria-expanded', on ? 'true' : 'false'); if (on && view === 'chat') scrollDown(); });
     box.appendChild(tag); box.appendChild(body);
+  }
+  // One JSON block with a title, a Copy button and, for the long request, a fold.
+  function jblock(title, text, folded) {
+    var wrap = h('div', 'jblock'), head = h('div', 'jhead');
+    var t = h('button', 'jtitle', title); t.type = 'button'; t.setAttribute('aria-expanded', folded ? 'false' : 'true');
+    head.appendChild(t); head.appendChild(h('div', 'grow')); head.appendChild(copyBtn(function () { return text; }, 'Copy JSON'));
+    var pre = h('pre', 'jraw', text); if (folded) pre.style.display = 'none';
+    t.addEventListener('click', function () { var on = pre.style.display === 'none'; pre.style.display = on ? '' : 'none'; t.setAttribute('aria-expanded', on ? 'true' : 'false'); });
+    wrap.appendChild(head); wrap.appendChild(pre); return wrap;
   }
   function renderChat() {
     clear(ui.vChat);
@@ -555,7 +597,8 @@
   function voiceLabel(t) { if (ui.vlabel) ui.vlabel.textContent = t; }
   function startListening(conversation) {
     if (busy || hearing || transcribing) return;
-    hush(); show('chat');
+    hush(); if (conversation || view !== 'compare') show('chat');
+    var forCompare = !conversation && view === 'compare';
     var typed = conversation ? '' : ui.input.value;
     duck(true); orbState('hear'); if (conversation) voiceLabel('Listening');
     if (ui.mic && !conversation) { ui.mic.classList.add('on'); ui.mic.setAttribute('aria-pressed', 'true'); }
@@ -573,13 +616,22 @@
       onEnd: function (t, why, audio) {
         hearing = null; duck(false); orbState(''); if (ui.orb) ui.orb.level(0);
         if (ui.mic) { ui.mic.classList.remove('on'); ui.mic.setAttribute('aria-pressed', 'false'); }
-        ui.input.placeholder = 'Ask Isa';
+        ui.input.placeholder = view === 'compare' ? 'Ask both models' : 'Ask Isa';
         var quit = function (say) { caption(''); ui.input.value = typed; if (conversation && voiceMode) setVoice(false); if (say) notice(say); };
         if (why === 'denied') return quit('Allow the microphone for this site to talk to Isa.');
         if (why === 'failed' && !audio) return quit('The microphone is not available here.');
         // Cancelled, or nothing was said: voice mode ends quietly rather than listening forever.
         if (why === 'cancelled' || (!t && !audio)) return quit('');
         if (!conversation) ui.input.value = '';
+        // Dictated in Compare: the words (written out again by Gemini when there is a recording) go to both models.
+        if (forCompare) {
+          if (!audio) return t ? askCompare(t) : quit('');
+          ui.input.placeholder = 'Writing it down';
+          return send({ isa: 'stt', audio: audio, hint: lastInfo ? lastInfo.title || '' : '' }).then(function (r) {
+            ui.input.placeholder = 'Ask both models';
+            var words = (r && r.text) || t; if (words) askCompare(words); else quit('');
+          });
+        }
         if (conversation && !voiceMode) return caption('');
         if (conversation) { if (!ui.vcap.textContent) caption('…'); caption('', true); voiceLabel('Thinking'); }
         // Short commands ("pause") are done at once from the browser's words. Anything else goes with the
@@ -755,8 +807,8 @@
       if (res.reply && typeof res.reply.heard === 'string') { if (res.reply.heard.trim()) { b.q = res.reply.heard.trim(); b.qEl.textContent = b.q; } delete res.reply.heard; }
       if (!b.q) { b.q = 'Spoken question'; b.qEl.textContent = b.q; }
       // What the schema check found, for the JSON tag under the answer (Assignment version).
-      var check = (res.attempts || []).map(function (a) { return { ok: a.ok, error: a.error || '', raw: String(a.raw || '').slice(0, 6000), damaged: a.damaged || '' }; });
-      if (!res.ok) return endTurn(b, { failed: res.error, check: check });
+      var check = (res.attempts || []).map(function (a) { return { ok: a.ok, error: a.error || '', raw: String(a.raw || '').slice(0, 6000), damaged: a.damaged || '', request: a.request || null }; });
+      if (!res.ok) return endTurn(b, { failed: res.error, check: check, model: res.model });
       runActions(res.reply.actions).then(function (notes) { endTurn(b, { reply: res.reply, sources: res.sources, model: res.model, notes: notes, image: res.looked ? b.image : null, check: check }); });
     } else if (m.t === 'error') endTurn(busy, { failed: m.message });
     else if (m.t === 'stopped') endTurn(busy, { failed: 'Stopped.' });
@@ -786,6 +838,15 @@
     ui.input.value = ''; ask(t);
   }
   function onKey(e) {
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && (ui.openMenu || (e.composedPath()[0].classList && e.composedPath()[0].classList.contains('cbtn')))) {
+      e.preventDefault();
+      if (!ui.openMenu) { e.composedPath()[0].click(); return; }
+      var opts = Array.prototype.slice.call(ui.openMenu.menu.querySelectorAll('.copt')), i = opts.indexOf(shadow.activeElement);
+      var n = opts[Math.max(0, Math.min(opts.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
+      if (n) { n.focus({ preventScroll: true }); var mn = ui.openMenu.menu; if (n.offsetTop < mn.scrollTop) mn.scrollTop = n.offsetTop - 30; else if (n.offsetTop + n.offsetHeight > mn.scrollTop + mn.clientHeight) mn.scrollTop = n.offsetTop + n.offsetHeight - mn.clientHeight + 6; }
+      return;
+    }
+    if (e.key === 'Escape' && ui.openMenu) { var mb = ui.openMenu.btn; closeMenu(); mb.focus({ preventScroll: true }); return; }
     if (e.key === 'Escape' && view === 'compare') { if (cmpBusy) cmpStop(); else show('chat'); return; }
     if (e.key === 'Escape') { if (voiceMode) setVoice(false); else if (hearing) hearing.cancel(); else if (talking) hush(); else if (busy) stop(); else setOpen(false); return; }
     if (e.key === 'Enter' && !e.isComposing && e.composedPath()[0] === ui.input) { e.preventDefault(); submit(); }
@@ -878,34 +939,79 @@
       drawCompare();
     });
   }
-  function modelSelect(side) {
-    var sel = h('select', 'cpick'); sel.setAttribute('aria-label', side ? 'Model B' : 'Model A'); sel.id = 'isa-cmp-' + (side ? 'b' : 'a');
-    var cur = cmpPicks[side], found = false;
-    Object.keys(settings.providers).forEach(function (p) {
-      if (!cmpReady(p)) return;
-      var list = (cmpLists[p] || []).slice();
-      if (cur && cur.provider === p && cur.model && list.indexOf(cur.model) === -1) list.unshift(cur.model);
-      if (!list.length) return;
-      var g = h('optgroup'); g.label = settings.providers[p].name;
-      list.forEach(function (m) {
-        var o = h('option', '', ISA.providers.displayName(m)); o.value = p + '|' + m;
-        if (cur && cur.provider === p && cur.model === m) { o.selected = true; found = true; }
-        g.appendChild(o);
+  // A model menu of our own (the system's dropdown can't be styled): the button shows the model and its price;
+  // the list drops open with a short fade, grouped by provider, and works with the arrow keys, Enter and Escape.
+  function priceOf(m) {
+    var P = (settings && settings.prices) || {}, id = String(m || '').replace(/^models\//, '');
+    return P[id] || null;
+  }
+  function priceText(pick) {
+    if (!pick) return '';
+    if (pick.provider === 'ollama') return 'Free, on this computer';
+    var p = priceOf(pick.model);
+    return p ? '$' + p.input + ' in \u00b7 $' + p.output + ' out per 1M' : 'Price not listed';
+  }
+  function closeMenu() {
+    var m = ui.openMenu; if (!m) return;
+    ui.openMenu = null; m.menu.classList.remove('open'); m.btn.setAttribute('aria-expanded', 'false');
+    setTimeout(function () { if (ui.openMenu !== m && m.menu.parentNode) m.menu.remove(); }, 180);
+  }
+  function modelMenu(side) {
+    var slot = h('div', 'cslot' + (side ? ' b' : ''));
+    var btn = h('button', 'cbtn'); btn.type = 'button'; btn.id = 'isa-cmp-' + (side ? 'b' : 'a');
+    btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-label', 'Model ' + (side ? 'B' : 'A'));
+    btn.appendChild(h('span', 'ctag', side ? 'B' : 'A'));
+    var txt = h('span', 'ctxt'), nm = h('span', 'cname', cmpLabel(cmpPicks[side])), pr = h('span', 'cprice', priceText(cmpPicks[side]));
+    txt.appendChild(nm); txt.appendChild(pr); btn.appendChild(txt);
+    btn.appendChild(icon(['M6 9l6 6 6-6']));
+    btn.dataset.value = cmpPicks[side] ? cmpPicks[side].provider + '|' + cmpPicks[side].model : '';
+    slot.appendChild(btn);
+    function choose(pick) {
+      cmpPicks[side] = pick; cmpSave();
+      nm.textContent = cmpLabel(pick); pr.textContent = priceText(pick); btn.dataset.value = pick.provider + '|' + pick.model;
+      closeMenu(); btn.focus({ preventScroll: true });
+    }
+    btn.addEventListener('click', function () {
+      if (ui.openMenu && ui.openMenu.btn === btn) return closeMenu();
+      closeMenu();
+      Array.prototype.forEach.call(slot.querySelectorAll('.cmenu'), function (old) { old.remove(); });
+      var menu = h('div', 'cmenu'); menu.setAttribute('role', 'listbox'); menu.setAttribute('aria-label', 'Model ' + (side ? 'B' : 'A'));
+      var cur = cmpPicks[side], opts = [];
+      Object.keys(settings.providers).forEach(function (p) {
+        if (!cmpReady(p)) return;
+        var list = (cmpLists[p] || []).slice();
+        if (cur && cur.provider === p && list.indexOf(cur.model) === -1) list.unshift(cur.model);
+        if (!list.length) return;
+        menu.appendChild(h('div', 'cgroup', settings.providers[p].name));
+        list.forEach(function (m) {
+          var pick = { provider: p, model: m }, on = cur && cur.provider === p && cur.model === m;
+          var o = h('button', 'copt' + (on ? ' on' : '')); o.type = 'button'; o.setAttribute('role', 'option'); o.setAttribute('aria-selected', on ? 'true' : 'false');
+          o.dataset.value = p + '|' + m;
+          var t = h('span', 'ctxt'); t.appendChild(h('span', 'cname', ISA.providers.displayName(m))); t.appendChild(h('span', 'cprice', priceText(pick)));
+          o.appendChild(t); o.appendChild(icon(['M5 12l5 5L19 7']));
+          o.addEventListener('click', function () { choose(pick); });
+          menu.appendChild(o); opts.push(o);
+        });
       });
-      sel.appendChild(g);
+      slot.appendChild(menu);
+      ui.openMenu = { menu: menu, btn: btn };
+      btn.setAttribute('aria-expanded', 'true');
+      requestAnimationFrame(function () {
+        menu.classList.add('open');
+        var sel = menu.querySelector('.copt.on') || opts[0];
+        if (sel) { sel.focus({ preventScroll: true }); menu.scrollTop = Math.max(0, sel.offsetTop - menu.clientHeight / 2 + sel.offsetHeight / 2); }
+      });
     });
-    if (!found && sel.options.length) { var f = sel.options[0].value.split('|'); cmpPicks[side] = { provider: f[0], model: f.slice(1).join('|') }; }
-    sel.addEventListener('change', function () { var f = sel.value.split('|'); cmpPicks[side] = { provider: f[0], model: f.slice(1).join('|') }; cmpSave(); });
-    return sel;
+    return slot;
   }
   function drawCompare() {
+    closeMenu();
     var v = ui.vCompare; clear(v);
     var top = h('div', 'ctop');
-    var a = h('label', 'cslot'); a.appendChild(h('span', 'ctag', 'A')); a.appendChild(modelSelect(0)); a.appendChild(icon(['M6 9l6 6 6-6']));
-    var b = h('label', 'cslot'); b.appendChild(h('span', 'ctag', 'B')); b.appendChild(modelSelect(1)); b.appendChild(icon(['M6 9l6 6 6-6']));
-    top.appendChild(a); top.appendChild(b);
-    var fr = h('button', 'cfr' + (cmpFrame ? ' on' : ''), 'Frame'); fr.type = 'button'; fr.setAttribute('aria-pressed', cmpFrame ? 'true' : 'false');
-    fr.title = 'Send the frame on screen with the question';
+    top.appendChild(modelMenu(0)); top.appendChild(modelMenu(1));
+    var fr = h('button', 'cfr' + (cmpFrame ? ' on' : '')); fr.type = 'button'; fr.setAttribute('aria-pressed', cmpFrame ? 'true' : 'false');
+    fr.title = 'Send the frame on screen with each question';
+    fr.appendChild(icon(['M4 7V5a1 1 0 0 1 1-1h2', 'M17 4h2a1 1 0 0 1 1 1v2', 'M20 17v2a1 1 0 0 1-1 1h-2', 'M7 20H5a1 1 0 0 1-1-1v-2', 'M9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0'])); fr.appendChild(h('span', '', 'Frame'));
     fr.addEventListener('click', function () { cmpFrame = !cmpFrame; fr.classList.toggle('on', cmpFrame); fr.setAttribute('aria-pressed', cmpFrame ? 'true' : 'false'); cmpSave(); });
     top.appendChild(fr);
     if (cmpRounds.length) {
@@ -919,39 +1025,60 @@
     cmpRounds.forEach(function (r) { drawRound(r); });
     ui.cList.scrollTop = ui.cList.scrollHeight;
   }
-  function usd(c) { return c == null ? 'price unknown' : c === 0 ? 'free' : c < 0.0001 ? '< $0.0001' : '$' + c.toFixed(c < 0.01 ? 4 : 3); }
-  function secs(ms) { return ms == null ? '' : (ms / 1000).toFixed(1) + ' s'; }
+  function usd(c) { return c == null ? '\u2013' : c === 0 ? 'Free' : c < 0.0001 ? '< $0.0001' : '$' + c.toFixed(c < 0.01 ? 4 : 3); }
+  function secs(ms) { return ms == null ? '\u2013' : (ms / 1000).toFixed(1) + ' s'; }
+  function frameTag(r) {
+    var fl = r.el && r.el.querySelector('.cq'); if (!fl) return;
+    var old = fl.querySelector('.cfrm'); if (old) old.remove();
+    if (r.framed) fl.appendChild(h('span', 'cfrm' + (r.framed === 'none' ? ' off' : ''), r.framed === 'none' ? 'frame not readable' : 'with frame'));
+  }
+  // A round: the question, then one grid with three rows (model, answer, numbers) so the numbers of both
+  // answers always sit on the same line, however long either answer is.
   function drawRound(r) {
     var box = h('div', 'cround'); r.el = box;
-    var qline = h('div', 'cq'); qline.appendChild(h('span', '', r.q));
-    if (r.framed) qline.appendChild(h('span', 'cfrm', r.framed === 'none' ? 'no frame' : 'with frame'));
-    box.appendChild(qline);
+    var qline = h('div', 'cq'); qline.appendChild(h('span', '', r.q)); box.appendChild(qline);
     var grid = h('div', 'cgrid'); box.appendChild(grid);
-    r.cols = r.sides.map(function (sd, i) {
-      var col = h('div', 'ccol'), head = h('div', 'chead');
+    var cells = r.sides.map(function (sd, i) {
+      var k = i ? ' sb' : ' sa', head = h('div', 'ccell top' + k), body = h('div', 'ccell mid a' + k), stats = h('div', 'ccell bot' + k);
       head.appendChild(h('span', 'ctag', i ? 'B' : 'A')); head.appendChild(h('b', '', cmpLabel(sd.pick)));
       head.appendChild(h('div', 'grow')); var badges = h('div', 'cbadges'); head.appendChild(badges);
-      col.appendChild(head);
-      var body = h('div', 'a cbody'); col.appendChild(body);
-      var foot = h('div', 'cfoot'); col.appendChild(foot);
-      grid.appendChild(col);
-      var c = { col: col, body: body, foot: foot, badges: badges };
-      fillSide(c, sd);
-      return c;
+      // The JSON of an answer opens below both columns, full width, so the other column keeps its shape.
+      var jslot = h('div', 'cjslot' + k);
+      return { head: head, body: body, stats: stats, badges: badges, jslot: jslot, side: i, pick: sd.pick };
     });
+    ['head', 'body', 'stats', 'jslot'].forEach(function (part) { cells.forEach(function (c) { grid.appendChild(c[part]); }); });
+    r.cols = cells;
+    r.sides.forEach(function (sd, i) { fillSide(cells[i], sd); });
     markWinners(r);
     ui.cList.appendChild(box);
+    frameTag(r);
+  }
+  function metric(label, value, cls) { var m = h('div', 'cm' + (cls ? ' ' + cls : '')); m.appendChild(h('span', 'cml', label)); m.appendChild(h('span', 'cmv', value)); return m; }
+  function copyText(text, btn) {
+    var done = function () { var was = btn.getAttribute('aria-label'); btn.classList.add('done'); btn.title = 'Copied'; setTimeout(function () { btn.classList.remove('done'); btn.title = was; }, 1200); };
+    var fallback = function () {
+      try { var t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0;left:-9999px'; shadow.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); done(); } catch (e) { /* nothing to do */ }
+    };
+    try { navigator.clipboard.writeText(text).then(done, fallback); } catch (e) { fallback(); }
+  }
+  function copyBtn(get, label) {
+    var b = h('button', 'ccopy'); b.type = 'button'; b.setAttribute('aria-label', label || 'Copy'); b.title = label || 'Copy';
+    b.appendChild(icon(['M9 9h10v10H9z', 'M5 15V5h10'])); b.appendChild(icon(['M5 12l5 5L19 7']));
+    b.addEventListener('click', function () { copyText(get(), b); });
+    return b;
   }
   function fillSide(c, sd) {
-    clear(c.body); clear(c.foot);
+    clear(c.body); clear(c.stats);
+    c.body.classList.toggle('wait', !sd.res);
     if (!sd.res) {
-      if (sd.text) renderText(c.body, sd.text); else c.body.appendChild(h('div', 'status', sd.retrying ? 'Checking the answer' : 'Thinking'));
+      if (sd.text) renderText(c.body, sd.text); else c.body.appendChild(h('div', 'status', sd.looking ? 'Looking' : sd.retrying ? 'Checking the answer' : 'Thinking'));
+      var sk = h('div', 'cmetrics ghost'); ['First text', 'Total', 'Tokens', 'Cost'].forEach(function (l) { sk.appendChild(metric(l, '\u00a0')); }); c.stats.appendChild(sk);
       return;
     }
-    var res = sd.res;
+    var res = sd.res, answer = res.ok ? res.reply.answer || '' : '';
     if (!res.ok) c.body.appendChild(h('p', 'err', res.error || 'No answer.'));
     else {
-      renderText(c.body, res.reply.answer || (res.reply.actions || []).length ? res.reply.answer || '' : '(empty answer)');
+      renderText(c.body, answer || ((res.reply.actions || []).length ? '' : '(empty answer)'));
       if (res.reply.moments && res.reply.moments.length) {
         var ms = h('div', 'moments');
         res.reply.moments.forEach(function (m) {
@@ -965,21 +1092,31 @@
       var acts = (res.reply.actions || []).filter(function (a) { return a.type !== 'look'; });
       if (acts.length) c.body.appendChild(h('p', 'cwould', 'Would do: ' + acts.map(function (a) { return a.type.replace(/_/g, ' ') + (a.type === 'seek' ? ' ' + ISA.captions.stamp(a.value) : a.text ? ' ' + a.text : a.value ? ' ' + a.value : ''); }).join(', ')));
     }
-    var st = h('div', 'cstats');
-    if (res.ms != null) st.appendChild(h('span', '', (res.firstMs != null ? secs(res.firstMs) + ' first text \u00b7 ' : '') + secs(res.ms) + ' total'));
-    if (res.usage) st.appendChild(h('span', '', res.usage.input.toLocaleString() + ' in \u00b7 ' + res.usage.output.toLocaleString() + ' out tokens'));
-    if (res.ok || res.usage) st.appendChild(h('span', 'ccost', usd(res.cost)));
-    c.foot.appendChild(st);
+    var mt = h('div', 'cmetrics');
+    mt.appendChild(metric('First text', secs(res.firstMs)));
+    mt.appendChild(metric('Total', secs(res.ms)));
+    mt.appendChild(metric('Tokens', res.usage ? res.usage.input.toLocaleString() + ' / ' + res.usage.output.toLocaleString() : '\u2013'));
+    var cm = metric('Cost', res.usage && res.cost == null ? 'Not listed' : usd(res.cost), 'cost'); if (res.usage && res.cost == null) cm.title = 'No list price for this model'; mt.appendChild(cm);
+    c.stats.appendChild(mt);
     var line = h('div', 'cline');
-    var holder = h('div'); jsonTag(holder, { check: res.attempts, failed: res.ok ? '' : 'x' }, true);
-    if (holder.firstChild) line.appendChild(holder);
+    var holder = h('div', 'cjson'); jsonTag(holder, { check: res.attempts, failed: res.ok ? '' : 'x', model: res.model }, true);
+    var jb = holder.querySelector('.jbody');
+    if (jb && c.jslot) { clear(c.jslot); jb.insertBefore(h('div', 'jfor', (c.side ? 'B' : 'A') + ' \u00b7 ' + cmpLabel(c.pick)), jb.firstChild); c.jslot.appendChild(jb); }
+    line.appendChild(holder);
     line.appendChild(h('div', 'grow'));
+    if (answer) {
+      var sp = h('button', 'ccopy'); sp.type = 'button'; sp.setAttribute('aria-label', 'Read aloud'); sp.title = 'Read aloud';
+      sp.appendChild(icon(['M4 9v6h4l5 4V5L8 9H4z', 'M16 9a4 4 0 0 1 0 6', 'M18.5 6.5a8 8 0 0 1 0 11']));
+      sp.addEventListener('click', function () { if (talking) hush(); else sayAnswer(answer); });
+      line.appendChild(sp);
+      line.appendChild(copyBtn(function () { return answer; }, 'Copy answer'));
+    }
     if (res.ok && sd.pick && !(settings.provider === sd.pick.provider && settings.models[sd.pick.provider] === sd.pick.model)) {
       var use = h('button', 'cuse', 'Use in chat'); use.type = 'button'; use.title = 'Make this the model Isa uses';
       use.addEventListener('click', function () { patch({ provider: sd.pick.provider }).then(function () { return patch({ model: sd.pick.model }); }).then(function () { use.textContent = 'In use'; use.disabled = true; }); });
       line.appendChild(use);
     }
-    c.foot.appendChild(line);
+    c.stats.appendChild(line);
   }
   // When both are done: the quicker and the cheaper answer get a small badge.
   function markWinners(r) {
@@ -994,12 +1131,21 @@
     cmpPort = api.runtime.connect({ name: 'compare' });
     cmpPort.onMessage.addListener(function (m) {
       var r = cmpBusy; if (!r || !m || m.id !== r.id) return;
+      // A model asked to see the frame: one picture, sent back for both.
+      if (m.t === 'look' && m.side == null) {
+        grabFrame().then(function (img) {
+          if (img && !r.framed) { r.framed = 'frame'; frameTag(r); } else if (!img && !r.framed) { r.framed = 'none'; frameTag(r); }
+          try { cmpPort.postMessage({ t: 'frame', id: r.id, image: img }); } catch (e) { /* gone */ }
+        });
+        return;
+      }
       var sd = r.sides[m.side], c = r.cols && r.cols[m.side]; if (!sd || sd.res) return;
-      if (m.t === 'delta' && m.answer) { sd.text = m.answer; sd.retrying = false; }
+      if (m.t === 'look') { sd.looking = true; sd.text = ''; }
+      else if (m.t === 'delta' && m.answer) { sd.text = m.answer; sd.retrying = false; sd.looking = false; }
       else if (m.t === 'retry') { sd.text = ''; sd.retrying = true; }
       else if (m.t === 'done') {
         sd.res = m.result || { ok: false, error: 'No answer.', attempts: [] };
-        if (sd.res.attempts) sd.res.attempts = sd.res.attempts.map(function (x) { return { ok: x.ok, error: x.error, raw: x.raw }; });
+        if (sd.res.attempts) sd.res.attempts = sd.res.attempts.map(function (x) { return { ok: x.ok, error: x.error, raw: x.raw, request: x.request }; });
       } else return;
       if (c) fillSide(c, sd);
       if (r.sides.every(function (x) { return x.res; })) { markWinners(r); cmpBusy = null; syncSend(); }
@@ -1031,8 +1177,7 @@
       if (cmpBusy !== r) return;
       return (cmpFrame ? grabFrame() : Promise.resolve(null)).then(function (img) {
         if (cmpBusy !== r) return;
-        r.framed = cmpFrame ? (img ? 'frame' : 'none') : '';
-        var fl = r.el && r.el.querySelector('.cq'); if (fl && r.framed) fl.appendChild(h('span', 'cfrm', img ? 'with frame' : 'no frame'));
+        r.framed = cmpFrame ? (img ? 'frame' : 'none') : ''; frameTag(r);
         try { cmpConnect().postMessage({ t: 'ask', id: r.id, question: text, context: ctx, image: img, models: [cmpPicks[0], cmpPicks[1]] }); }
         catch (e) { cmpPort = null; r.sides.forEach(function (sd, i) { sd.res = { ok: false, error: 'The extension was updated. Reload the page.', attempts: [] }; fillSide(r.cols[i], sd); }); cmpBusy = null; syncSend(); }
       });
@@ -1109,7 +1254,8 @@
         t.appendChild(head);
         if (a.damaged) t.appendChild(h('p', '', 'Damaged on purpose: ' + ((settings && settings.breakModes[a.damaged]) || a.damaged)));
         if (a.error) t.appendChild(h('p', '', a.error));
-        t.appendChild(h('pre', '', pretty(a.raw)));
+        if (a.request) t.appendChild(jblock('Sent to the model \u00b7 ' + a.request.messages.length + ' message' + (a.request.messages.length > 1 ? 's' : ''), JSON.stringify(a.request, null, 2), true));
+        t.appendChild(jblock('Reply', pretty(a.raw), false));
         if (a.sent) { t.appendChild(h('p', '', 'Sent back to the model:')); t.appendChild(h('pre', '', a.sent)); }
         v.appendChild(t);
       });

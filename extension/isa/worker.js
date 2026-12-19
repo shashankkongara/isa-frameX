@@ -31,7 +31,7 @@
     var list = {};
     Object.keys(ISA.providers.PROVIDERS).forEach(function (p) { list[p] = { name: ISA.providers.PROVIDERS[p].name, needsKey: ISA.providers.PROVIDERS[p].needsKey, models: ISA.providers.PROVIDERS[p].models }; });
     return { provider: s.provider, models: s.models, keys: keys, search: s.search, inspector: s.inspector, voice: s.voice, button: s.button, providers: list,
-      modelName: ISA.providers.displayName(s.models[s.provider]), breakModes: ISA.brain.BREAK_MODES,
+      modelName: ISA.providers.displayName(s.models[s.provider]), breakModes: ISA.brain.BREAK_MODES, prices: ISA.baseline ? ISA.baseline.PRICES : {},
       ready: !ISA.providers.PROVIDERS[s.provider].needsKey || !!s.keys[s.provider] };
   }
 
@@ -98,15 +98,24 @@
   // column with its time, tokens, cost and JSON check. Nothing is done to the player from here.
   api.runtime.onConnect.addListener(function (port) {
     if (port.name !== 'compare') return;
-    var ctl = null, open = true;
+    var ctl = null, open = true, waitingLook = null;
     function send(m) { if (open) try { port.postMessage(m); } catch (e) { open = false; } }
     port.onDisconnect.addListener(function () { open = false; if (ctl) ctl.abort(); });
     port.onMessage.addListener(function (msg) {
       if (!msg) return;
       if (msg.t === 'stop') { if (ctl) ctl.abort(); return; }
+      if (msg.t === 'frame') { if (waitingLook && waitingLook.id === msg.id) { var w = waitingLook; waitingLook = null; w.done(okImage(msg.image)); } return; }
       if (msg.t !== 'ask' || !Array.isArray(msg.models)) return;
       if (ctl) ctl.abort();
-      var mine = ctl = new AbortController(), id = msg.id;
+      var mine = ctl = new AbortController(), id = msg.id, looking = null;
+      var lookOnce = function () {
+        if (!looking) looking = new Promise(function (done) {
+          waitingLook = { id: id, done: done };
+          send({ t: 'look', id: id });
+          setTimeout(function () { if (waitingLook && waitingLook.id === id) { waitingLook = null; done(null); } }, 6000);
+        });
+        return looking;
+      };
       load().then(function (s) {
         var image = okImage(msg.image), question = String(msg.question || '').slice(0, 2000);
         var history = (msg.history || []).slice(-6).map(function (h) { return { q: String(h.q || ''), a: String(h.a || '') }; });
@@ -116,7 +125,8 @@
           if (!P || !model) return fail('Choose a model.');
           if (P.needsKey && !s.keys[m.provider]) return fail('Add your ' + P.name + ' key in Settings.');
           ISA.brain.ask({ question: question, context: msg.context || {}, image: image, history: history,
-            look: function () { return Promise.resolve(image); },
+            // A model that asks to see the frame gets it: one picture taken by the panel, shared by both sides.
+            look: function () { return image ? Promise.resolve(image) : lookOnce(); },
             call: function (messages, onDelta, onReset) {
               return ISA.providers.chat({ provider: m.provider, model: model, key: s.keys[m.provider], base: s.bases[m.provider], system: ISA.brain.SYSTEM,
                 messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: false, signal: mine.signal, onReset: onReset }, onDelta);
@@ -126,7 +136,7 @@
               var p = ISA.baseline ? ISA.baseline.price(m.provider, model) : null;
               send({ t: 'done', id: id, side: side, result: { ok: res.ok, reply: res.reply || null, error: res.error || '', ms: res.ms, firstMs: res.firstMs, usage: res.usage,
                 cost: p && res.usage && res.usage.known !== false ? (res.usage.input * p.input + res.usage.output * p.output) / 1e6 : null,
-                attempts: (res.attempts || []).map(function (a) { return { ok: a.ok, error: a.error || '', raw: String(a.raw || '').slice(0, 6000) }; }) } });
+                attempts: (res.attempts || []).map(function (a) { return { ok: a.ok, error: a.error || '', raw: String(a.raw || '').slice(0, 6000), request: a.request }; }), model: model } });
             }, function (e) {
               fail(e && e.name === 'AbortError' ? 'Stopped.' : (e && e.isa ? e.message : (e && e.message) || 'That failed.'));
             });
