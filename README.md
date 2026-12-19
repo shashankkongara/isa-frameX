@@ -2,7 +2,18 @@
   <img src="docs/images/banner.png" alt="ISA FrameX" width="100%">
 </p>
 
-# ISA FrameX
+# ISA FrameX GPT Beta
+
+This branch contains the GPT development build. In Chrome, turn off the original ISA FrameX before enabling this copy, then reload the video page. Each installation has its own settings and keys. GPT identifies the build. Your selected provider still answers questions.
+
+### Find a moment without losing your place
+
+- Click the **CC time** in Isa, type a phrase, then select a caption to jump there. **Return** takes you back to the previous position. Caption search runs locally and requires no model key.
+- Choose **Last 60s**, **So far** or **Full video** in chat or Compare. Full video is the default and uses available captions within the transcript budget. The shorter ranges omit future cues, descriptions, chapters, chat history and web search. They reduce spoilers, but models can still know the story. Frames and voice still work as before.
+- Scroll up while an answer streams. **Latest** returns you to the end. Copy an answer from its footer or edit a failed question without retyping it.
+- Try Fill while paused on a dark, widescreen scene. The detector now checks for near-black borders separately from dim picture detail.
+
+The illustrations below show the original 2.0 interface.
 
 A browser extension for YouTube and Netflix. It fills the frame, locks the highest quality, shows what is
 really playing, and adds **Isa**, an AI assistant that knows what you're watching.

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "ISA FrameX",
-  "version": "2.0",
+  "name": "ISA FrameX GPT Beta",
+  "version": "2.1.0",
   "description": "Fill the frame, lock the highest quality and ask Isa, an AI assistant, about what you are watching on YouTube and Netflix.",
   "icons": {
     "48": "icons/icon48.png",
@@ -23,7 +23,7 @@
     "<all_urls>"
   ],
   "action": {
-    "default_title": "ISA FrameX",
+    "default_title": "ISA FrameX GPT Beta",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

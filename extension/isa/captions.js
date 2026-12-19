@@ -116,7 +116,18 @@
     return { text: out.join('\n'), cut: cut };
   }
 
-  var api = { parseJson3: parseJson3, parseTTML: parseTTML, parseVTT: parseVTT, parseAny: parseAny, transcript: transcript, stamp: stamp, clock: clock };
+  // Filter cues before transcript() groups them into paragraphs.
+  function scopeVideo(info, scope) {
+    if (scope !== 'minute' && scope !== 'past') return info;
+    var end = Math.max(0, Number(info.time) || 0);
+    var start = scope === 'minute' ? Math.max(0, end - 60) : 0;
+    return Object.assign({}, info, {
+      scope: scope, from: start, description: '', chapters: [],
+      lines: (info.lines || []).filter(function (cue) { return cue.s >= start && cue.s <= end; })
+    });
+  }
+
+  var api = { scopeVideo: scopeVideo, parseJson3: parseJson3, parseTTML: parseTTML, parseVTT: parseVTT, parseAny: parseAny, transcript: transcript, stamp: stamp, clock: clock };
   if (typeof module !== 'undefined') module.exports = api;
   else { root.ISA = root.ISA || {}; root.ISA.captions = api; }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

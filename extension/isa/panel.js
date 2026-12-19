@@ -106,7 +106,8 @@
     var panel = ui.panel = h('div', 'panel empty'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Isa');
 
     var head = h('div', 'head');
-    head.appendChild(h('div', 'brand', 'Isa'));
+    var brand = h('div', 'brand', 'Isa');
+    brand.appendChild(h('span', 'gpt', 'GPT')); head.appendChild(brand);
     head.appendChild(h('div', 'grow'));
     ui.bInspect = iconBtn('Reply inspector', ['M9 4H8a2 2 0 0 0-2 2v3a2 2 0 0 1-2 2 2 2 0 0 1 2 2v3a2 2 0 0 0 2 2h1', 'M15 4h1a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2 2 2 0 0 0-2 2v3a2 2 0 0 1-2 2h-1'], function () { show(view === 'inspect' ? 'chat' : 'inspect'); });
     // Compare: the panel widens to the left and two models answer the same question side by side.
@@ -123,10 +124,10 @@
     // A tap on the orb turns voice mode on or off (a drag only spins it).
     ui.orbEl = orb;
     if (ISA.speech.canListen()) {
-      orb.setAttribute('role', 'button'); orb.setAttribute('aria-label', 'Voice mode'); orb.setAttribute('aria-pressed', 'false'); orb.title = 'Talk to Isa';
+      orb.tabIndex = 0; orb.setAttribute('role', 'button'); orb.setAttribute('aria-label', 'Voice mode'); orb.setAttribute('aria-pressed', 'false'); orb.title = 'Talk to Isa';
       orb.addEventListener('click', function () { if (!(ui.orb && ui.orb.dragged())) setVoice(!voiceMode); });
     }
-    try { ui.orb = ISA.orb.mount(orb, 142); } catch (e) { ui.orb = null; }
+    try { ui.orb = matchMedia('(prefers-reduced-motion: reduce)').matches ? null : ISA.orb.mount(orb, 142); } catch (e) { ui.orb = null; }
     if (ui.orb) orb.classList.add('gl');
     ow.appendChild(orb);
     ui.vlabel = h('div', 'vlabel'); ui.vlabel.setAttribute('aria-live', 'polite'); ow.appendChild(ui.vlabel);
@@ -140,6 +141,7 @@
     ui.vHistory = h('div', 'view'); ui.vSettings = h('div', 'view'); ui.vInspect = h('div', 'view'); ui.vCompare = h('div', 'view cmp');
     [ui.vChat, ui.vHistory, ui.vSettings, ui.vInspect, ui.vCompare].forEach(function (v) { panel.appendChild(v); });
 
+    buildTimeline(panel);
     ui.chips = h('div', 'chips'); panel.appendChild(ui.chips);
     var bar = ui.bar = h('div', 'bar');
     ui.input = h('input'); ui.input.type = 'text'; ui.input.id = 'isa-q'; ui.input.placeholder = 'Ask Isa'; ui.input.autocomplete = 'off';
@@ -199,13 +201,14 @@
     var r = playerRect(), w = r.right - r.left, hgt = r.bottom - r.top;
     var gap = w < 560 ? 8 : 16, bottomGap = hgt < 460 ? 56 : 84;
     var pw = Math.min(view === 'compare' ? 820 : 372, Math.max(260, w - gap * 2));
-    var ph = Math.max(260, hgt - gap - bottomGap);
-    var top = r.top + gap;
+    var ph = Math.min(view === 'compare' ? 920 : 720, Math.max(260, hgt - gap - bottomGap));
+    var top = r.top + gap + Math.max(0, (hgt - gap - bottomGap - ph) / 2);
     // A player scrolled partly out of view: keep the panel on screen.
     if (top + ph > innerHeight - 8) ph = Math.max(220, innerHeight - 8 - top);
     var s = ui.panel.style;
     s.width = pw + 'px'; s.height = ph + 'px'; s.top = top + 'px'; s.left = Math.max(8, r.right - gap - pw) + 'px';
-    ui.panel.classList.toggle('small', ph < 420);
+    ui.panel.classList.toggle('small', ph < 490);
+    ui.panel.classList.toggle('tiny', ph < 355);
     ui.panel.classList.toggle('tight', pw < 600);
   }
   var placeTimer = 0, orbOff = 0;
@@ -236,6 +239,11 @@
     // Leaving Compare: the panel narrows first, then the view fades in at its final width (no text reflowing).
     if (view === 'compare' && v !== 'compare' && ui.panel) { ui.panel.classList.add('narrowing'); clearTimeout(narrowTimer); narrowTimer = setTimeout(function () { ui.panel.classList.remove('narrowing'); }, 700); }
     view = v;
+    ui.timeline.hidden = v !== 'chat' && v !== 'compare';
+    ui.undo.hidden = !ui.undo.onclick || ui.timeline.hidden;
+    ui.reader.classList.toggle('on', v === 'reader');
+    ui.latest.hidden = v !== 'chat' || following;
+    ui.panel.classList.toggle('reading', v === 'reader');
     ui.vChat.classList.toggle('on', v === 'chat'); ui.vHistory.classList.toggle('on', v === 'history');
     ui.vSettings.classList.toggle('on', v === 'settings'); ui.vInspect.classList.toggle('on', v === 'inspect'); ui.vCompare.classList.toggle('on', v === 'compare');
     ui.bHistory.classList.toggle('on', v === 'history'); ui.bSettings.classList.toggle('on', v === 'settings'); ui.bInspect.classList.toggle('on', v === 'inspect'); ui.bCompare.classList.toggle('on', v === 'compare');
@@ -244,6 +252,7 @@
     ui.bar.style.display = v === 'chat' || v === 'compare' ? '' : 'none';
     ui.chips.style.display = v === 'chat' ? '' : 'none';
     ui.panel.classList.toggle('empty', v === 'chat' && !chat.turns.length && !busy);
+    if (v === 'reader') readCaptions();
     if (v === 'history') renderHistory();
     if (v === 'settings') renderSettings();
     if (v === 'inspect') renderInspect();
@@ -330,6 +339,9 @@
   var lastInfo = null, startersShown = '';
   function starters() {
     var i = lastInfo || {}, out = [];
+    if (scope !== 'all' && i.captionTracks && i.captionTracks.length) {
+      return [scope === 'minute' ? 'Recap the last minute' : 'Catch me up so far', 'What did they just say?', 'Explain this scene'];
+    }
     if (i.paused && i.time > 1) out.push('What am I looking at?');
     out.push(i.time > 120 ? 'Catch me up' : 'What is this video about?');
     if (i.captionTracks && i.captionTracks.length) out.push('What did they just say?');
@@ -346,8 +358,107 @@
       ui.chips.appendChild(b);
     });
   }
-  function scrollDown() { ui.vChat.scrollTop = ui.vChat.scrollHeight; }
-  function addQuestion(text) { var q = h('div', 'q', text); ui.vChat.appendChild(q); scrollDown(); return q; }
+  // The scope applies at submission time. The reader stays local, even without a model key.
+  var scope = 'all', following = true, readerSeq = 0;
+  function buildTimeline(panel) {
+    ui.reader = h('div', 'view reader'); panel.appendChild(ui.reader);
+    ui.latest = h('button', 'latest', '↓ Latest'); ui.latest.hidden = true;
+    ui.latest.onclick = function () { following = true; scrollDown(); focusInput(); };
+    panel.appendChild(ui.latest);
+    ui.vChat.addEventListener('scroll', function () {
+      var box = ui.vChat;
+      if (!box.clientHeight || view !== 'chat') return;
+      following = box.scrollHeight - box.scrollTop - box.clientHeight < 36;
+      ui.latest.hidden = following;
+    });
+    ui.undo = h('button', 'back undo'); ui.undo.hidden = true;
+    panel.appendChild(ui.undo);
+    var row = ui.timeline = h('div', 'timeline');
+    row.setAttribute('role', 'group'); row.setAttribute('aria-label', 'Video context');
+    var clock = ui.clock = h('button', 'clock', '0:00');
+    clock.title = 'Search captions'; clock.setAttribute('aria-label', clock.title);
+    clock.onclick = function () { show('reader'); };
+    row.appendChild(clock);
+    [['minute', 'Last 60s'], ['past', 'So far'], ['all', 'Full video']].forEach(function (pair) {
+      var b = h('button', 'range', pair[1]);
+      b.setAttribute('aria-pressed', String(scope === pair[0]));
+      b.title = pair[0] === 'all' ? 'Use available video context and chat history' : 'Limit captions, omit web search and earlier chat';
+      b.onclick = function () {
+        scope = pair[0];
+        if (!busy && !chat.turns.length) renderChips(null);
+        row.querySelectorAll('.range').forEach(function (n) { n.setAttribute('aria-pressed', String(n === b)); });
+        focusInput();
+      };
+      row.appendChild(b);
+    });
+    panel.appendChild(row);
+  }
+  function jumpTo(seconds) {
+    var pos = lastInfo && lastInfo.time, key = currentKey;
+    runActions([{ type: 'seek', value: seconds, text: '' }]).then(function (notes) {
+      if (key !== currentKey || notes.length || !Number.isFinite(pos)) return;
+      ui.undo.textContent = '↶ Return to ' + ISA.captions.stamp(pos);
+      ui.undo.hidden = ui.timeline.hidden;
+      ui.undo.onclick = function () {
+        ui.undo.hidden = true; ui.undo.onclick = null;
+        if (key === currentKey) runActions([{ type: 'seek', value: pos, text: '' }]);
+        focusInput();
+      };
+    });
+  }
+  function readCaptions() {
+    var seq = ++readerSeq, box = ui.reader;
+    clear(box);
+    var tools = h('div', 'readerTools'), back = h('button', 'back', '‹ Chat');
+    back.onclick = function () { show('chat'); };
+    var input = h('input'); input.type = 'search'; input.autocomplete = 'off';
+    input.placeholder = 'Find in captions'; input.setAttribute('aria-label', input.placeholder);
+    tools.appendChild(back); tools.appendChild(input); box.appendChild(tools);
+    var status = h('div', 'count', 'Reading captions…'), list = h('div', 'cues');
+    status.setAttribute('role', 'status'); box.appendChild(status); box.appendChild(list);
+    input.focus({ preventScroll: true });
+    gather(scope).then(function (ctx) {
+      if (seq !== readerSeq || view !== 'reader') return;
+      var key = currentKey, lines = ctx.lines || [];
+      function draw() {
+        var query = input.value.trim().toLowerCase();
+        var matches = query ? lines.filter(function (l) { return l.t.toLowerCase().includes(query); }) : lines;
+        var nearest = matches.findIndex(function (l) { return l.s > ctx.time; });
+        if (nearest < 0) nearest = matches.length;
+        var first = query ? 0 : Math.max(0, nearest - 4);
+        clear(list); list.scrollTop = 0;
+        status.textContent = !lines.length ? (ctx.scope ? 'No captions in this range. Try Full video.' : 'No readable captions for this video.') :
+          !matches.length ? 'No matches' : matches.length + (matches.length === 1 ? ' line' : ' lines') + ' · Select a line to jump';
+        function page(start) {
+          clear(list); list.scrollTop = 0;
+          function nav(label, offset) {
+            var link = h('button', 'back', label); link.onclick = function () { page(offset); }; list.appendChild(link);
+          }
+          if (start) nav('↑ Earlier', Math.max(0, start - 50));
+          matches.slice(start, start + 50).forEach(function (l, i) {
+            var cue = h('button', 'cue');
+            if (!query && start + i === nearest - 1) cue.classList.add('here');
+            cue.appendChild(h('span', 'tc', ISA.captions.stamp(l.s)));
+            cue.appendChild(h('span', '', l.t));
+            cue.onclick = function () {
+              if (currentKey !== key) return;
+              jumpTo(l.s); show('chat');
+            };
+            list.appendChild(cue);
+          });
+          if (start + 50 < matches.length) nav('Later ↓', start + 50);
+        }
+        page(first);
+      }
+      input.oninput = draw; draw();
+    });
+  }
+  function scrollDown() {
+    if (!following) return;
+    ui.latest.hidden = true;
+    ui.vChat.scrollTop = ui.vChat.scrollHeight;
+  }
+  function addQuestion(text) { following = true; var q = h('div', 'q', text); ui.vChat.appendChild(q); scrollDown(); return q; }
   // Plain text with **bold** and "- " list lines, built node by node.
   function renderText(box, text) {
     clear(box);
@@ -372,7 +483,15 @@
   }
   function finishAnswer(slot, turn) {
     if (slot.status.parentNode) slot.status.remove();
-    if (turn.failed) { clear(slot.body); slot.body.appendChild(h('p', 'err', turn.failed)); jsonTag(slot.box, turn); scrollDown(); return; }
+    if (turn.failed) {
+      clear(slot.body); slot.body.appendChild(h('p', 'err', turn.failed));
+      if (turn.q && turn.q !== 'Spoken question') {
+        var edit = h('button', 'back edit', 'Edit question');
+        edit.onclick = function () { ui.input.value = turn.q; focusInput(); };
+        slot.box.appendChild(edit);
+      }
+      jsonTag(slot.box, turn); scrollDown(); return;
+    }
     renderText(slot.body, turn.reply.answer);
     (turn.notes || []).forEach(function (n) { slot.body.appendChild(h('p', 'err', n)); });
     if (turn.reply.moments && turn.reply.moments.length) {
@@ -381,7 +500,7 @@
         var b = h('button', 'moment'); b.type = 'button';
         b.appendChild(h('span', '', m.label)); b.appendChild(h('span', 'tc', ISA.captions.stamp(m.seconds)));
         b.lastChild.style.flex = 'none';
-        b.addEventListener('click', function () { runActions([{ type: 'seek', value: m.seconds, text: '' }]); });
+        b.addEventListener('click', function () { jumpTo(m.seconds); });
         ms.appendChild(b);
       });
       slot.box.appendChild(ms);
@@ -402,7 +521,8 @@
       foot.appendChild(sb);
     }
     foot.appendChild(h('div', 'grow'));
-    if (turn.model) foot.appendChild(h('div', '', turn.model));
+    if (turn.model) foot.appendChild(h('div', 'modelName', turn.model));
+    if (turn.reply.answer) foot.appendChild(copyBtn(function () { return turn.reply.answer; }, 'Copy answer'));
     slot.box.appendChild(foot);
     if (srcBox) slot.box.appendChild(srcBox);
     jsonTag(slot.box, turn);
@@ -451,16 +571,17 @@
     renderChips(last && last.reply ? last.reply.follow_ups : null);
   }
   function startNewChat() {
-    stop();
+    stop(true);
     chat = newChat(); videoKey = currentKey || videoKey;
     if (host) renderChat();
   }
   function saveChat() {
     if (!chat.turns.length) return;
+    var saved = chat;
     store(true).then(function (list) {
       // Pictures stay in this chat only; they are not written to History.
-      var copy = JSON.parse(JSON.stringify(chat, function (k, val) { return k === 'image' || k === 'check' ? undefined : val; }));
-      list = [copy].concat(list.filter(function (c) { return c.id !== chat.id; })).slice(0, 200);
+      var copy = JSON.parse(JSON.stringify(saved, function (k, val) { return k === 'image' || k === 'check' ? undefined : val; }));
+      list = [copy].concat(list.filter(function (c) { return c.id !== saved.id; })).slice(0, 200);
       store(false, list);
     });
   }
@@ -475,12 +596,20 @@
       currentKey = key; lastInfo = info;
       // Starting suggestions follow the player (paused, further in) while the chat is still empty.
       if (host && !busy && !chat.turns.length && view === 'chat' && startersShown && startersShown !== starters().join('|')) renderChips(null);
-      if (videoKey && key !== videoKey && chat.turns.length && !busy) { chat = newChat(); renderChat(); }
+      if (ui.clock) ui.clock.textContent = ISA.captions.stamp(info.time || 0);
+      if (videoKey && key !== videoKey) {
+        stop(true); cmpStop(); cmpRounds = []; readerSeq++;
+        chat = newChat();
+        if (host) {
+          ui.undo.onclick = null; ui.undo.hidden = true; ui.input.value = ''; renderChat(); syncSend();
+          if (view === 'reader' || view === 'compare') show('chat');
+        }
+      }
       videoKey = key;
       return info;
     });
   }
-  function gather() {
+  function gather(range) {
     return checkVideo().then(function (info) {
       info = info || { site: location.hostname, title: document.title, duration: 0, time: 0, paused: true };
       var key = currentKey;
@@ -493,7 +622,7 @@
       return Promise.all([caps, send({ isa: 'fill' })]).then(function (r) {
         info.lines = r[0].lines; info.transcriptLang = r[0].lang;
         if (r[1] && r[1].state) info.fill = { on: !!r[1].state.fill, zoom: r[1].zoom || 1 };
-        return info;
+        return ISA.captions.scopeVideo(info, range);
       });
     });
   }
@@ -809,7 +938,15 @@
       // What the schema check found, for the JSON tag under the answer (Assignment version).
       var check = (res.attempts || []).map(function (a) { return { ok: a.ok, error: a.error || '', raw: String(a.raw || '').slice(0, 6000), damaged: a.damaged || '', request: a.request || null }; });
       if (!res.ok) return endTurn(b, { failed: res.error, check: check, model: res.model });
-      runActions(res.reply.actions).then(function (notes) { endTurn(b, { reply: res.reply, sources: res.sources, model: res.model, notes: notes, image: res.looked ? b.image : null, check: check }); });
+      var actions = res.reply.actions;
+      var guard = actions.length ? checkVideo() : Promise.resolve(true);
+      guard.then(function (same) {
+        if (busy !== b) return;
+        if (!same) return endTurn(b, { failed: 'Could not verify the current video.' });
+        runActions(actions).then(function (notes) {
+          endTurn(b, { reply: res.reply, sources: res.sources, model: res.model, notes: notes, image: res.looked ? b.image : null, check: check });
+        });
+      });
     } else if (m.t === 'error') endTurn(busy, { failed: m.message });
     else if (m.t === 'stopped') endTurn(busy, { failed: 'Stopped.' });
   }
@@ -820,12 +957,19 @@
     finishAnswer(b.slot, turn);
     orbState(''); syncSend();
     renderChips(turn.reply ? turn.reply.follow_ups : []);
+    scrollDown();
     saveChat();
     // A question asked aloud is answered aloud.
     // Only voice mode talks. A failed turn in voice mode goes straight back to listening.
     if (voiceMode && isOpen) { if (b.spoken && turn.reply) sayAnswer(turn.reply.answer); else if (b.spoken) setVoice(false); }
   }
-  function stop() { if (busy && port) try { port.postMessage({ t: 'stop' }); } catch (e) { /* gone */ } }
+  function stop(discard) {
+    if (!busy) return;
+    if (port) try { port.postMessage({ t: 'stop' }); } catch (e) { /* gone */ }
+    // The user can cancel while captions or a frame are still loading, before a port exists.
+    if (discard) { busy = null; syncSend(); }
+    else endTurn(busy, { failed: 'Stopped.' });
+  }
   function submit() {
     // Send while the mic is on means "I'm done talking": the words go once, through the listening path.
     if (hearing) { hearing.finish(); return; }
@@ -838,6 +982,10 @@
     ui.input.value = ''; ask(t);
   }
   function onKey(e) {
+    if (e.key === 'Escape' && view === 'reader') { e.preventDefault(); show('chat'); return; }
+    if ((e.key === 'Enter' || e.key === ' ') && e.composedPath()[0] === ui.orbEl) {
+      e.preventDefault(); if (!e.repeat) setVoice(!voiceMode); return;
+    }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && (ui.openMenu || (e.composedPath()[0].classList && e.composedPath()[0].classList.contains('cbtn')))) {
       e.preventDefault();
       if (!ui.openMenu) { e.composedPath()[0].click(); return; }
@@ -867,7 +1015,7 @@
     show('chat');
     ui.panel.classList.remove('empty');
     var qEl = addQuestion(text || '\u2026'); renderChips([]);
-    var b = busy = { id: 'a' + (++askSeq), q: text, qEl: qEl, slot: addAnswer(), spoken: !!spoken };
+    var b = busy = { id: 'a' + (++askSeq), q: text, qEl: qEl, scope: scope, slot: addAnswer(), spoken: !!spoken };
     // Short commands are done on the spot, without the model.
     var quick = text ? ISA.commands.parse(text) : null;
     if (quick) {
@@ -879,11 +1027,11 @@
     refreshSettings().then(function () {
       if (busy !== b) return;
       if (settings && !settings.ready) { endTurn(b, { failed: 'Add your ' + settings.providers[settings.provider].name + ' key in Settings.' }); show('settings'); return; }
-      return gather().then(function (ctx) {
+      return gather(b.scope).then(function (ctx) {
         if (busy !== b) return;
         if (!chat.turns.length) { chat.videoId = ctx.id || ''; chat.site = ctx.site; chat.title = ctx.title; chat.when = Date.now(); }
         b.slot.status.textContent = statusFor(text, ctx);
-        var told = chat.turns.filter(function (t) { return t.reply && !t.quick; }).slice(-8), lastPic = -1;
+        var told = ctx.scope ? [] : chat.turns.filter(function (t) { return t.reply && !t.quick; }).slice(-8), lastPic = -1;
         told.forEach(function (t, i) { if (t.image) lastPic = i; });
         var history = told.map(function (t, i) { return { q: t.q, a: JSON.stringify(t.reply), image: i === lastPic ? t.image : null }; });
         var mode = breakNext; breakNext = '';
@@ -1084,7 +1232,7 @@
         res.reply.moments.forEach(function (m) {
           var b = h('button', 'moment'); b.type = 'button';
           b.appendChild(h('span', '', m.label)); b.appendChild(h('span', 'tc', ISA.captions.stamp(m.seconds)));
-          b.addEventListener('click', function () { runActions([{ type: 'seek', value: m.seconds, text: '' }]); });
+          b.addEventListener('click', function () { jumpTo(m.seconds); });
           ms.appendChild(b);
         });
         c.body.appendChild(ms);
@@ -1173,7 +1321,7 @@
     cmpRounds.push(r); if (cmpRounds.length > 20) cmpRounds.shift();
     if (cmpRounds.length === 1) drawCompare(); else { drawRound(r); ui.cList.scrollTop = ui.cList.scrollHeight; }
     syncSend();
-    gather().then(function (ctx) {
+    gather(scope).then(function (ctx) {
       if (cmpBusy !== r) return;
       return (cmpFrame ? grabFrame() : Promise.resolve(null)).then(function (img) {
         if (cmpBusy !== r) return;
@@ -1213,7 +1361,7 @@
         if (label !== day) { day = label; ui.hList.appendChild(h('div', 'day', label)); }
         var line = h('div', 'hrow'), b = h('button', 'chat'); b.type = 'button';
         b.appendChild(h('b', '', c.title || c.site || 'Chat')); b.appendChild(h('span', '', c.turns[0] ? c.turns[0].q : ''));
-        b.addEventListener('click', function () { stop(); chat = JSON.parse(JSON.stringify(c)); renderChat(); show('chat'); });
+        b.addEventListener('click', function () { stop(true); chat = JSON.parse(JSON.stringify(c)); renderChat(); show('chat'); });
         var del = h('button', 'del'); del.type = 'button'; del.setAttribute('aria-label', 'Delete chat'); del.title = 'Delete chat';
         del.appendChild(icon(['M5 7h14', 'M10 7V5h4v2', 'M7 7l1 12h8l1-12']));
         del.addEventListener('click', function () {
@@ -1267,7 +1415,7 @@
   var btn = null, holder = null, gapEl = null;
   function makeButton() {
     var b = document.createElement('button');
-    b.type = 'button'; b.setAttribute('aria-label', 'Ask Isa'); b.setAttribute('aria-pressed', 'false'); b.title = 'Ask Isa';
+    b.type = 'button'; b.setAttribute('aria-label', 'Ask Isa'); b.setAttribute('aria-pressed', 'false'); b.title = 'Ask Isa · GPT Beta';
     b.appendChild(icon(SPARK, true));
     b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); toggle(); }, true);
     ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick'].forEach(function (t) { b.addEventListener(t, function (e) { e.stopPropagation(); }, true); });

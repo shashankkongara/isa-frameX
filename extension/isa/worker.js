@@ -66,11 +66,20 @@
       }
       if (msg.isa === 'shot') {
         // A picture of the tab as the viewer sees it, for videos a page script may not read (protected video).
-        try {
-          var shot = function (url) { void api.runtime.lastError; respond(url ? { url: url } : null); };
-          var sp = api.tabs.captureVisibleTab(sender.tab.windowId, { format: 'jpeg', quality: 85 }, function (u) { if (!sp || !sp.then) shot(u); });
-          if (sp && sp.then) sp.then(shot, function () { respond(null); });
-        } catch (e) { respond(null); }
+        // captureVisibleTab targets the active tab, which may change during capture.
+        var tab = sender.tab;
+        if (!tab || !tab.active) return respond(null);
+        function active() {
+          return api.tabs.query({ active: true, windowId: tab.windowId }).then(function (tabs) {
+            return tabs.length === 1 && tabs[0].id === tab.id;
+          });
+        }
+        Promise.resolve().then(active).then(function (ok) {
+          if (!ok) return null;
+          return api.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 85 });
+        }).then(function (url) {
+          return url && active().then(function (ok) { return ok ? { url: url } : null; });
+        }).then(respond, function () { respond(null); });
         return;
       }
       if (msg.isa === 'stt') {
@@ -195,7 +204,7 @@
             },
             call: function (messages, onDelta, onReset) {
               return ISA.providers.chat({ provider: s.provider, model: model, key: s.keys[s.provider], base: s.bases[s.provider],
-                system: ISA.brain.SYSTEM, messages: messages, schema: audio ? ISA.schema.VOICE_SCHEMA : ISA.schema.REPLY_SCHEMA, search: s.search, signal: mine.signal, onReset: onReset, onEvent: function (what) { send({ t: 'stage', id: id, what: what }); } }, onDelta);
+                system: ISA.brain.SYSTEM, messages: messages, schema: audio ? ISA.schema.VOICE_SCHEMA : ISA.schema.REPLY_SCHEMA, search: s.search && !(msg.context && msg.context.scope), signal: mine.signal, onReset: onReset, onEvent: function (what) { send({ t: 'stage', id: id, what: what }); } }, onDelta);
             }
           }, function (type, data) { send({ t: type, id: id, answer: data.answer, error: data.error }); })
             .then(function (result) { if (mine.signal.aborted) return send({ t: 'stopped', id: id }); result.model = ISA.providers.displayName(model); send({ t: 'done', id: id, result: result }); });

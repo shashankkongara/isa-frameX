@@ -127,7 +127,8 @@
     if (!v.videoWidth || v.readyState < 2) return;
     var src = v.currentSrc || v.src || '';
     if (!measured || measured.src !== src) measured = { src: src, ratio: null, samples: 0, minBar: 1 };
-    if (measured.samples >= 12) return;
+    if (measured.samples >= 12 || (v.paused && measured.pausedAt === v.currentTime)) return;
+    measured.pausedAt = v.paused ? v.currentTime : null;
     // Narrow but tall: bars are found row by row, so height is what needs precision.
     var W = 96, H = Math.max(2, Math.min(v.videoHeight, 540));
     canvas = canvas || document.createElement('canvas');
@@ -138,6 +139,16 @@
       ctx.drawImage(v, 0, 0, W, H);
       data = ctx.getImageData(0, 0, W, H).data;
     } catch (e) { measured.samples = 99; return; } // unreadable: stop trying for this video
+    // Detect the edge of a near-black matte even when the actual scene is very dim.
+    function matte(y) {
+      var bright = 0, total = 0;
+      for (var x = 0; x < W; x++) {
+        var i = (y * W + x) * 4, lum = (data[i] + 2 * data[i + 1] + data[i + 2]) / 4;
+        if (lum > 9) bright++;
+        total += Math.min(lum, 20);
+      }
+      return bright <= 2 && total < W * 5;
+    }
     function rowDark(y) {
       var sum = 0, max = 0;
       for (var x = 0; x < W; x++) {
@@ -147,12 +158,18 @@
       return sum / W < 18 && max < 45;
     }
     measured.read = true;
+    var a = 0, btm = 0;
+    while (a < H && matte(a)) a++;
+    while (btm < H && matte(H - 1 - btm)) btm++;
+    var exact = Math.min(a, btm) > H * .03 && Math.abs(a - btm) <= Math.max(2, H * .012);
     var top = 0; while (top < H && rowDark(top)) top++;
-    if (top >= H) return; // fully black frame (fade or protected): tells us nothing
+    if (top >= H && !exact) return; // fully black frame (fade or protected): tells us nothing
     var bottom = 0; while (bottom < H && rowDark(H - 1 - bottom)) bottom++;
+    if (exact) { top = a; bottom = btm; }
+    if (Math.max(top, bottom) > H * .28) return;
     // Real bars are the same size above and below. A frame where they differ a lot is a dark scene on one side,
     // or words or a logo sitting in one bar: it says nothing, so it is skipped rather than counted as "no bars".
-    if (Math.max(top, bottom) > H * 0.03 && Math.abs(top - bottom) > Math.max(3, H * 0.02) && Math.min(top, bottom) > 0) return;
+    if (Math.max(top, bottom) > H * 0.03 && Math.abs(top - bottom) > Math.max(3, H * 0.02)) return;
     if (top > H * 0.03 && bottom === 0) return;
     // The smaller side, so a dark scene can't over-crop; +1 row covers the soft edge of the bar.
     var bar = Math.min(top, bottom) > 0 ? (Math.min(top, bottom) + 1) / H : 0;
@@ -192,6 +209,7 @@
       img.onerror = done;
       img.onload = function () {
         done();
+        if (measured !== m || !state.fill || state.mode !== 'fill') return;
         var kx = img.naturalWidth / innerWidth, ky = img.naturalHeight / innerHeight;
         var W = 64, H = Math.max(2, Math.min(Math.round(y1 - y0), 720)), data;
         var c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -231,7 +249,7 @@
         bar = hits.length && Math.abs(top - bottom) > 0.02 ? top : Math.min(top, bottom);
         var agree = hits.some(function (h) { return Math.abs(h - bar) < 0.012; });
         hits.push(bar);
-        if (!agree) return;
+        if (!agree || bar > .28) return;
         m.cap = true; m.samples = 99; m.minBar = bar;
         m.ratio = bar > 0.03 ? vr / (1 - 2 * (bar + 0.002)) : null;
         lastKey = ''; schedule();
@@ -561,6 +579,7 @@
     userChange = true;
     try { var o = {}; o[KEY] = state; api.storage.local.set(o); } catch (e) { /* works without storage */ }
     var v = pickVideo();
+    if (changes.fill && state.mode === 'fill') measured = null; // measure the current shot on a fresh click
     if (state.fill && v) sampleBars(v);
     lastKey = '';
     apply();
@@ -635,7 +654,7 @@
     var parent = document.fullscreenElement || document.webkitFullscreenElement || document.documentElement;
     if (parent.tagName === 'VIDEO') parent = document.documentElement;
     if (toast.parentNode !== parent) parent.appendChild(toast);
-    toast.textContent = 'ISA FrameX · ' + Math.round(z * 100) + '%';
+    toast.textContent = 'ISA FrameX GPT · ' + Math.round(z * 100) + '%';
     toast.style.opacity = '1';
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.style.opacity = '0'; }, 900);
@@ -720,7 +739,7 @@
     var b = document.createElement('button');
     b.type = 'button';
     b.className = 'isa-framex-btn';
-    b.setAttribute('aria-label', 'ISA FrameX');
+    b.setAttribute('aria-label', 'ISA FrameX GPT');
     b.appendChild(makeIcon());
     b.addEventListener('click', function (e) {
       e.preventDefault(); e.stopPropagation();
@@ -762,7 +781,7 @@
     if (tip.parentNode !== parent) parent.appendChild(tip);
     var on = state.fill;
     while (tip.firstChild) tip.removeChild(tip.firstChild);
-    var title = el('div', '', 'ISA FrameX');
+    var title = el('div', '', 'ISA FrameX GPT');
     if (on) title.appendChild(el('span', 'color:#c4b5fd;margin-left:6px', Math.round(currentZoom() * 100) + '%'));
     var chips = el('div', 'display:flex;gap:6px;margin-top:6px;font-weight:500;font-size:11.5px;color:#d4d4d8');
     var chip = 'border:1px solid #3f3f46;border-radius:6px;padding:2px 7px';
@@ -963,7 +982,7 @@
   });
   setInterval(function () {
     if (!state.fill) return;
-    if (video && !video.paused) {
+    if (video && (!video.paused || (state.mode === 'fill' && !readable(video.currentSrc || video.src || '')))) {
       sampleBars(video);
       if (state.mode === 'fill' && !video.seeking) captureBars(video);
     }
