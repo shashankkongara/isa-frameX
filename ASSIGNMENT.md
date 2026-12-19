@@ -12,5 +12,8 @@ This copy of ISA FrameX ("ISA FrameX Assignment" in Chrome) is the course assign
    It records success, valid JSON rate (first try and after the retry), latency (first text and full reply)
    and cost (tokens from the stream times the list price).
 
+The Baseline page also has a **JSON lab**: ask one question about the test video and see the JSON stream in,
+each schema check (with the error sent back on a retry) and what Isa does with every field.
+
 Tests: `bash tests/run.sh` (includes `tests/isa-baseline.test.js`) and `node tests/browser/assignment.js`.
 The Reply inspector is on by default here. The Beta (`beta/isa`) does not have the Baseline page.

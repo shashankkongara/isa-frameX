@@ -17,9 +17,20 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
     await sw.evaluate((x) => new Promise((r) => chrome.storage.local.set({ isaSettings: x }, r)), { provider: 'gemini', keys: {}, bases: { gemini: stub.url } });
     const pg = await ctx.newPage(), errors = []; pg.on('pageerror', (e) => errors.push(String(e)));
     await pg.goto('chrome-extension://' + id + '/assignment.html');
-    await pg.waitForFunction(() => document.querySelectorAll('#brk option').length > 3);
+    await pg.waitForFunction(() => document.querySelectorAll('#brk option').length > 3 && document.querySelectorAll('.model select.name option').length > 3);
     assert.deepStrictEqual(await pg.$$eval('.model .name', (x) => x.map((i) => i.value)), ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
     assert.strictEqual(await pg.locator('.key').count(), 1, 'one key line: both models are Gemini');
+    // The model menus list real choices; "Other model…" takes any id; changing the provider changes the list.
+    const opts = await pg.$$eval('.model[data-i="1"] select.name option', (o) => o.map((x) => x.value));
+    assert(opts.includes('gemini-3.8-flash') && opts.includes('gemini-3.5-flash-lite') && opts[opts.length - 1] === '?', JSON.stringify(opts));
+    await pg.selectOption('.model[data-i="1"] select.prov', 'anthropic');
+    assert((await pg.$$eval('.model[data-i="1"] select.name option', (o) => o.map((x) => x.value))).includes('claude-haiku-5-5'));
+    assert.strictEqual(await pg.locator('.key').count(), 2, 'a Claude key line appears');
+    await pg.selectOption('.model[data-i="1"] select.prov', 'gemini');
+    await pg.selectOption('.model[data-i="1"] select.name', '?'); await pg.fill('.model[data-i="1"] .other', 'gemini-3.1-flash-lite'); await pg.press('.model[data-i="1"] .other', 'Tab');
+    assert.deepStrictEqual(await pg.evaluate(() => JSON.parse(JSON.stringify(document.querySelector('.model[data-i="1"] .other').hidden))), false);
+    await pg.selectOption('.model[data-i="1"] select.name', 'gemini-3.5-flash-lite');
+    console.log('ok  model menus: listed models, other providers, any model id');
     // Running without a key says so.
     await pg.selectOption('#gap', '0');
     await pg.click('#run'); await pg.waitForFunction(() => /Add your Gemini key/.test(document.getElementById('state').textContent));
@@ -38,6 +49,7 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
     }));
     await pg.click('#run');
     assert((await grew) >= 5, 'the reply appears piece by piece');
+    await pg.waitForFunction(() => /^\{"answer"/.test(document.getElementById('raw').textContent));
     console.log('ok  replies stream in while they arrive');
     await pg.waitForFunction(() => document.getElementById('state').textContent === 'Done', null, { timeout: 60000 });
     const sum = await pg.$$eval('#sum tbody tr', (rs) => rs.map((r) => Array.from(r.cells).map((c) => c.textContent)));
@@ -55,11 +67,32 @@ const EXT = path.join(__dirname, '..', '..', 'extension');
     console.log('ok  table: success, valid JSON first try and after retry, latency, cost; every task with its replies');
     if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'assignment.png'), fullPage: true });
 
+    // JSON lab: one question, its JSON streaming in, the check, and what Isa does with each field.
+    await pg.selectOption('#brk', '');
+    await pg.click('#tries button:has-text("sea stars")');
+    await pg.waitForFunction(() => /Reply 1: valid/.test(document.getElementById('checks').textContent), null, { timeout: 15000 });
+    assert(/"actions":\[\{"type":"seek","value":812/.test(await pg.locator('#labRaw').textContent()));
+    assert(/seek → 13:32/.test(await pg.locator('#uses').textContent()) && /Shown in the chat/.test(await pg.locator('#uses').textContent()));
+    await pg.selectOption('#brk', 'seconds_text'); await pg.fill('#q', 'Where do they talk about the octopus?'); await pg.click('#ask');
+    await pg.waitForFunction(() => /Reply 2: valid/.test(document.getElementById('checks').textContent), null, { timeout: 15000 });
+    const ch = await pg.locator('#checks').textContent();
+    assert(/Reply 1: rejected \(damaged on purpose/.test(ch) && /seconds must be a number, but it is string/.test(ch) && /Sent back to the model: Your reply was rejected/.test(ch), ch);
+    assert(/17:30/.test(await pg.locator('#uses').textContent()));
+    assert(/request 2/.test(await pg.locator('#labRaw').textContent()));
+    console.log('ok  JSON lab: streams the JSON, shows the check, the error sent back, and what each field does');
+    if (process.env.SHOTS) await pg.locator('#lab').screenshot({ path: path.join(process.env.SHOTS, 'assignment-lab.png') });
+
     // The break switch: every first reply damaged, every retry fixes it.
     await pg.selectOption('#brk', 'seconds_text'); await pg.click('#run');
     await pg.waitForFunction(() => /^Rejected: /.test(document.getElementById('note').textContent), null, { timeout: 20000 });
-    await pg.click('#stop'); await pg.waitForFunction(() => document.getElementById('state').textContent === 'Stopped', null, { timeout: 20000 });
-    console.log('ok  break switch shows the rejection and the retry; Stop stops');
+    await pg.click('#stop'); await pg.waitForFunction(() => /^Stopped/.test(document.getElementById('state').textContent), null, { timeout: 20000 });
+    if (/finished/.test(await pg.locator('#state').textContent())) assert((await pg.locator('#sum tbody tr').count()) >= 1, 'a stopped run still shows its table');
+    await pg.selectOption('#brk', ''); await pg.click('#run');
+    await pg.waitForFunction(() => document.querySelectorAll('#tasks tbody td details').length >= 3, null, { timeout: 20000 });
+    await pg.click('#stop'); await pg.waitForFunction(() => /finished/.test(document.getElementById('state').textContent), null, { timeout: 20000 });
+    const part = await pg.$$eval('#sum tbody tr', (rs) => rs.map((r) => r.cells[0].textContent));
+    assert.deepStrictEqual(part, ['Gemini 3.8 Flash'], 'a stopped run shows the table for the tasks that finished');
+    console.log('ok  break switch shows the rejection and the retry; Stop keeps the table of what finished');
     assert.deepStrictEqual(errors, []);
     console.log('PASS');
   } catch (e) { failed = true; console.error('FAIL', e); }

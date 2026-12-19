@@ -120,7 +120,10 @@
         var res = await brain.ask({ question: task.q, context: ctx, breakMode: o.breakMode || '',
           call: function (messages, onDelta, onReset) {
             return (o.chat || providers.chat)({ provider: m.provider, model: m.model, key: m.key, base: m.base, system: brain.SYSTEM,
-              messages: messages, schema: schema.REPLY_SCHEMA, search: false, signal: o.signal, fetch: o.fetch, onReset: onReset }, onDelta);
+              messages: messages, schema: schema.REPLY_SCHEMA, search: false, signal: o.signal, fetch: o.fetch,
+              onReset: function () { emit('stream', { task: task.id, model: m.model, type: 'rawReset' }); if (onReset) onReset(); } },
+              // The raw JSON as it arrives, so the page can show what the model is actually sending.
+              function (d) { emit('stream', { task: task.id, model: m.model, type: 'raw', text: d }); onDelta(d); });
           } }, function (type, d) { emit('stream', { task: task.id, model: m.model, type: type, answer: d.answer, error: d.error }); });
         var why = res.ok ? task.check(res.reply) : 'no valid reply after the retry';
         return { task: task.id, name: task.name, provider: m.provider, model: m.model, ok: !why, why: why,

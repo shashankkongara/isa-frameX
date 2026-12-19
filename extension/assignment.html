@@ -9,17 +9,13 @@
   <div class="models">
     <div class="model" data-i="0">
       <label>Model A</label>
-      <div class="row"><select class="prov"></select><input class="name" list="known" spellcheck="false"></div>
+      <div class="row"><select class="prov"></select><select class="name"></select><input class="other" placeholder="Model id" spellcheck="false" hidden></div>
     </div>
     <div class="model" data-i="1">
       <label>Model B</label>
-      <div class="row"><select class="prov"></select><input class="name" list="known" spellcheck="false"></div>
+      <div class="row"><select class="prov"></select><select class="name"></select><input class="other" placeholder="Model id" spellcheck="false" hidden></div>
     </div>
   </div>
-  <datalist id="known">
-    <option value="gemini-3.8-flash"><option value="gemini-3.5-flash-lite"><option value="gemini-3.1-flash-lite">
-    <option value="llama3.2"><option value="qwen3:4b"><option value="claude-haiku-5-5"><option value="claude-opus-5-5">
-  </datalist>
   <div class="keys" id="keys"></div>
   <div class="row opts">
     <label class="inline">Break replies <select id="brk"><option value="">Off</option></select></label>
@@ -28,10 +24,28 @@
   <div class="row go"><button id="run" class="primary">Run baseline</button><button id="stop" disabled>Stop</button><span id="state"></span></div>
 </section>
 
+<section class="card" id="lab">
+  <h2>JSON lab <span>one question, every step</span></h2>
+  <div class="row"><input id="q" placeholder="Ask about the test video, e.g. Take me to the sea stars" spellcheck="false"><select id="labModel"><option value="0">Model A</option><option value="1">Model B</option></select><button id="ask" class="primary">Ask</button></div>
+  <div class="chips" id="tries"></div>
+  <div id="labOut" hidden>
+    <div class="split">
+      <div><label>JSON as it streams in</label><pre id="labRaw" class="raw"></pre></div>
+      <div><label>Checked against the schema</label><div id="checks"></div></div>
+    </div>
+    <label class="gap">What Isa does with it</label>
+    <div id="uses" class="uses"></div>
+  </div>
+  <details class="schema"><summary>The schema every reply must follow</summary><pre id="schema" class="raw"></pre></details>
+</section>
+
 <section class="card" id="live" hidden>
   <h2>Now <span id="now"></span></h2>
   <div class="bar"><i id="prog"></i></div>
-  <p id="stream" class="stream"></p>
+  <div class="split">
+    <div><label>What the viewer sees</label><p id="stream" class="stream"></p></div>
+    <div><label>What the model sends (JSON)</label><pre id="raw" class="raw"></pre></div>
+  </div>
   <p id="note" class="note"></p>
 </section>
 
@@ -45,5 +59,6 @@
 </section>
 <script src="isa/stream.js"></script>
 <script src="isa/providers.js"></script>
+<script src="isa/schema.js"></script>
 <script src="assignment.js"></script>
 </body></html>
