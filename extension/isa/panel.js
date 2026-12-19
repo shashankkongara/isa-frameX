@@ -23,7 +23,8 @@
       if (type === 'keydown' && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyI' && findVideo()) {
         e.preventDefault(); e.stopImmediatePropagation(); toggle(); return;
       }
-      if (!host || !isOpen || !e.composedPath || e.composedPath().indexOf(host) === -1) return;
+      // Only real key presses: a key sent by a script (FrameX asking Netflix for its stats) passes through.
+      if (!e.isTrusted || !host || !isOpen || !e.composedPath || e.composedPath().indexOf(host) === -1) return;
       e.stopImmediatePropagation();
       if (type === 'keydown') onKey(e);
     }, true);
@@ -260,9 +261,14 @@
     sel.addEventListener('change', function () { patch({ model: sel.value }); });
     g.appendChild(row('Model', sel));
     if (prov.needsKey) {
-      var key = h('input'); key.type = 'password'; key.id = 'isa-key'; key.autocomplete = 'off'; key.spellcheck = false;
+      // Not a password field: on a site where Chrome keeps a login (Netflix), a password field next to another text
+      // field looks like a sign-in form, and Chrome filled the site's email and password into them. The key is
+      // hidden with dots by CSS instead, and anything the browser fills in by itself is ignored.
+      var key = h('input', 'secret'); key.type = 'text'; key.id = 'isa-key'; key.name = 'isa-api-key-' + Date.now().toString(36); key.autocomplete = 'off'; key.spellcheck = false;
+      key.setAttribute('autocapitalize', 'off'); key.setAttribute('data-lpignore', 'true'); key.setAttribute('data-1p-ignore', 'true'); key.setAttribute('data-form-type', 'other');
       key.placeholder = settings.keys[settings.provider] || 'Paste key'; key.setAttribute('aria-label', prov.name + ' key');
-      var saveKey = function () { var val = key.value.trim(); if (val) { delete modelLists[settings.provider]; patch({ key: val }).then(loadModels); } };
+      var filled = function () { try { return key.matches(':autofill') || key.matches(':-webkit-autofill'); } catch (e) { return false; } };
+      var saveKey = function () { if (filled()) { key.value = ''; return; } var val = key.value.trim(); if (val) { delete modelLists[settings.provider]; patch({ key: val }).then(loadModels); } };
       key.addEventListener('change', saveKey);
       key.addEventListener('paste', function () { setTimeout(saveKey, 0); });
       g.appendChild(row('Key', key));
@@ -331,7 +337,7 @@
   }
   function finishAnswer(slot, turn) {
     if (slot.status.parentNode) slot.status.remove();
-    if (turn.failed) { clear(slot.body); slot.body.appendChild(h('p', 'err', turn.failed)); scrollDown(); return; }
+    if (turn.failed) { clear(slot.body); slot.body.appendChild(h('p', 'err', turn.failed)); jsonTag(slot.box, turn); scrollDown(); return; }
     renderText(slot.body, turn.reply.answer);
     (turn.notes || []).forEach(function (n) { slot.body.appendChild(h('p', 'err', n)); });
     if (turn.reply.moments && turn.reply.moments.length) {
@@ -364,7 +370,24 @@
     if (turn.model) foot.appendChild(h('div', '', turn.model));
     slot.box.appendChild(foot);
     if (srcBox) slot.box.appendChild(srcBox);
+    jsonTag(slot.box, turn);
     scrollDown();
+  }
+  // The structured reply behind the answer, shown in the chat itself: a small tag saying whether the JSON passed
+  // the schema check (first time, after the retry, or not at all), and one click opens the JSON and any error.
+  function jsonTag(box, turn) {
+    var c = turn.check;
+    if (!c || !c.length || !(settings && settings.inspector)) return;
+    var ok = !turn.failed, label = ok ? (c.length > 1 ? 'JSON \u2713 valid after 1 retry' : 'JSON \u2713 valid') : 'JSON \u2717 rejected twice';
+    var tag = h('button', 'jtag ' + (ok ? (c.length > 1 ? 'retry' : 'good') : 'bad'), label); tag.type = 'button'; tag.setAttribute('aria-expanded', 'false');
+    var body = h('div', 'jbody'); body.style.display = 'none';
+    c.forEach(function (a, i) {
+      body.appendChild(h('div', 'jline ' + (a.ok ? 'good' : 'bad'), 'Reply ' + (i + 1) + ': ' + (a.ok ? 'valid' : 'rejected') + (a.damaged ? ' (broken on purpose)' : '') + (a.error ? ' \u00b7 ' + a.error : '')));
+      var raw = a.raw; try { raw = JSON.stringify(JSON.parse(a.raw), null, 2); } catch (e) { /* shown as it came */ }
+      body.appendChild(h('pre', 'jraw', raw || '(empty)'));
+    });
+    tag.addEventListener('click', function () { var on = body.style.display === 'none'; body.style.display = on ? '' : 'none'; tag.setAttribute('aria-expanded', on ? 'true' : 'false'); if (on) scrollDown(); });
+    box.appendChild(tag); box.appendChild(body);
   }
   function renderChat() {
     clear(ui.vChat);
@@ -382,7 +405,7 @@
     if (!chat.turns.length) return;
     store(true).then(function (list) {
       // Pictures stay in this chat only; they are not written to History.
-      var copy = JSON.parse(JSON.stringify(chat, function (k, val) { return k === 'image' ? undefined : val; }));
+      var copy = JSON.parse(JSON.stringify(chat, function (k, val) { return k === 'image' || k === 'check' ? undefined : val; }));
       list = [copy].concat(list.filter(function (c) { return c.id !== chat.id; })).slice(0, 200);
       store(false, list);
     });
@@ -719,8 +742,10 @@
       if (view === 'inspect') renderInspect();
       if (res.reply && typeof res.reply.heard === 'string') { if (res.reply.heard.trim()) { b.q = res.reply.heard.trim(); b.qEl.textContent = b.q; } delete res.reply.heard; }
       if (!b.q) { b.q = 'Spoken question'; b.qEl.textContent = b.q; }
-      if (!res.ok) return endTurn(b, { failed: res.error });
-      runActions(res.reply.actions).then(function (notes) { endTurn(b, { reply: res.reply, sources: res.sources, model: res.model, notes: notes, image: res.looked ? b.image : null }); });
+      // What the schema check found, for the JSON tag under the answer (Assignment version).
+      var check = (res.attempts || []).map(function (a) { return { ok: a.ok, error: a.error || '', raw: String(a.raw || '').slice(0, 6000), damaged: a.damaged || '' }; });
+      if (!res.ok) return endTurn(b, { failed: res.error, check: check });
+      runActions(res.reply.actions).then(function (notes) { endTurn(b, { reply: res.reply, sources: res.sources, model: res.model, notes: notes, image: res.looked ? b.image : null, check: check }); });
     } else if (m.t === 'error') endTurn(busy, { failed: m.message });
     else if (m.t === 'stopped') endTurn(busy, { failed: 'Stopped.' });
   }
@@ -802,7 +827,7 @@
   function renderHistory(filter) {
     var v = ui.vHistory;
     if (!ui.hSearch) {
-      var s = h('div', 'search'); ui.hSearch = h('input'); ui.hSearch.type = 'text'; ui.hSearch.id = 'isa-hsearch'; ui.hSearch.placeholder = 'Search chats';
+      var s = h('div', 'search'); ui.hSearch = h('input'); ui.hSearch.type = 'search'; ui.hSearch.name = 'isa-history-search'; ui.hSearch.setAttribute('data-lpignore', 'true'); ui.hSearch.setAttribute('data-form-type', 'other'); ui.hSearch.id = 'isa-hsearch'; ui.hSearch.placeholder = 'Search chats';
       ui.hSearch.setAttribute('aria-label', 'Search chats'); ui.hSearch.autocomplete = 'off';
       ui.hSearch.addEventListener('input', function () { renderHistory(ui.hSearch.value); });
       s.appendChild(ui.hSearch); v.appendChild(s); ui.hList = h('div'); ui.hList.style.cssText = 'display:flex;flex-direction:column;gap:8px'; v.appendChild(ui.hList);

@@ -48,3 +48,4 @@ td pre{white-space:pre-wrap;word-break:break-word;background:var(--panel2);borde
 .uses .k{color:var(--dim)}.pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 10px;margin:0 6px 6px 0;font-size:12px}
 .pill.t{color:var(--cyan);font-variant-numeric:tabular-nums}
 .schema{margin-top:14px}.schema summary{cursor:pointer;color:var(--dim);font-size:13px}.schema pre{margin-top:8px}
+input.secret{-webkit-text-security:disc}

@@ -59,7 +59,7 @@
         // Fill screen belongs to fill.js on the same tab: pass the request on and hand back its state.
         try {
           var done = function (r) { respond(r && r.state ? { state: r.state, zoom: r.zoomNow } : null); };
-          var q = api.tabs.sendMessage(sender.tab.id, { cmd: msg.changes ? 'set' : 'get', changes: msg.changes }, { frameId: 0 }, function (r) { void api.runtime.lastError; if (!q || !q.then) done(r); });
+          var q = api.tabs.sendMessage(sender.tab.id, { cmd: msg.changes ? 'set' : 'get', changes: msg.changes, light: true }, { frameId: 0 }, function (r) { void api.runtime.lastError; if (!q || !q.then) done(r); });
           if (q && q.then) q.then(done, function () { respond(null); });
         } catch (e) { respond(null); }
         return;

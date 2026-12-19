@@ -250,3 +250,8 @@ over the retry), the baseline task set (`isa/baseline.js`), the Baseline page (`
 worker over a `bench` port so keys stay there; `keyFor` saves a key without switching provider) and
 `tools/baseline.js`. Prices live in `baseline.PRICES` (checked 2026-12-18; Gemini 3.8 Flash's price doubles on
 2027-01-01). A 429 waits 20 s and retries the task twice at most. See `ASSIGNMENT.md`.
+
+### Traps found on Netflix (Assignment 1.14)
+- JSON tag: when the Reply inspector is on, every answer gets a "JSON ✓ valid" / "valid after 1 retry" / "✗ rejected twice" tag that opens the raw reply and the check result. The raw copies are not saved in History.
+- Netflix stats overlay: Isa asks fill.js for the fill state before each question. That used to call `askPage()`, which opens Netflix's hidden stats panel with a synthetic Ctrl+Alt+Shift+D; the closing key went to Isa's focused host and Isa's key guard swallowed it, so the panel stayed open. Fixes: Isa's query sends `light: true` (no page stats), page.js never targets `isa-ask-host`, and Isa's key guard ignores untrusted (synthetic) key events.
+- Chrome autofill: a password field next to a text field looks like a sign-in form, and on sites with a saved login Chrome filled the site's email and password into Isa's key field and History search. Re-rendering after the save rebuilt the field, Chrome filled it again, and it flickered. The key field is now a text field masked with `-webkit-text-security`, History search is `type=search`, both carry unique names and password-manager ignore attributes, and a value that matches `:autofill` is never saved.

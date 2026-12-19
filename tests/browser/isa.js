@@ -163,6 +163,14 @@ const CAPTIONS = JSON.stringify({ events: [
     if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'isa-3-inspector.png') });
     await pg.locator('#isa-ask-host button[aria-label="Reply inspector"]').click();
     step('Reply inspector lists attempt 1 rejected, what was sent back, attempt 2 valid');
+    // The structured reply in the chat itself: a tag under the answer, one click opens the JSON.
+    const tags = await pg.locator('#isa-ask-host .jtag').allTextContents();
+    assert(tags.includes('JSON \u2713 valid') && tags[tags.length - 1] === 'JSON \u2713 valid after 1 retry', JSON.stringify(tags));
+    await pg.locator('#isa-ask-host .jtag').last().click();
+    const jb = await pg.locator('#isa-ask-host .jbody').last().textContent();
+    assert(/Reply 1: rejected \(broken on purpose\)/.test(jb) && /Reply 2: valid/.test(jb) && /"answer": "/.test(jb), jb);
+    if (process.env.SHOTS) await pg.screenshot({ path: path.join(process.env.SHOTS, 'isa-json-tag.png') });
+    step('chat: each answer has a JSON tag (valid / valid after 1 retry) that opens the JSON');
 
     // --- both attempts fail: two requests, an apology, nothing done
     let before = stub.log.length, calls = (await pg.evaluate('window.__calls')).length;
@@ -171,7 +179,8 @@ const CAPTIONS = JSON.stringify({ events: [
     await pg.waitForTimeout(400);
     assert.strictEqual(stub.log.length - before, 2, 'two requests, no third');
     assert.strictEqual((await pg.evaluate('window.__calls')).length, calls, 'the player was not touched');
-    step('both attempts fail: 2 requests, "I couldn\'t answer that. Try again.", player untouched');
+    assert.strictEqual(await pg.locator('#isa-ask-host .jtag').last().textContent(), 'JSON \u2717 rejected twice');
+    step('both attempts fail: 2 requests, "I couldn\'t answer that. Try again.", tagged rejected twice, player untouched');
 
     // --- a model that gets it wrong by itself (no switch)
     before = stub.log.length;
@@ -230,7 +239,8 @@ const CAPTIONS = JSON.stringify({ events: [
     before = stub.log.length;
     await input.fill('Anything odd here?'); await pg.keyboard.press('Enter'); await waitAnswer('I can see colour bars.');
     assert.strictEqual(stub.log.length - before, 2); assert(!picOf(stub.log[stub.log.length - 2].body.contents) && picOf(lastReq()));
-    assert(!(await pg.locator('#isa-ask-host .view.on').textContent()).includes('look'));
+    // (The raw JSON behind the closed JSON tag may name it; what the chat shows must not.)
+    assert(!(await pg.evaluate(() => { const v = document.getElementById('isa-ask-host').shadowRoot.querySelector('.view.on').cloneNode(true); v.querySelectorAll('.jbody').forEach((x) => x.remove()); return v.textContent; })).includes('look'));
     step('the model asks to look by itself: frame fetched, asked again, answer shown');
     assert(!JSON.stringify(await sw.evaluate(() => new Promise((r) => chrome.storage.local.get('isaChats', r)))).includes('/9j/'), 'no picture is written to History');
     step('pictures stay out of History');

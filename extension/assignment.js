@@ -47,7 +47,7 @@
     Object.keys(need).forEach(function (p) {
       var line = el('div', 'key'), have = settings && settings.keys && settings.keys[p];
       line.appendChild(el('span', null, P[p].name + ' key'));
-      var input = el('input'); input.type = 'password'; input.autocomplete = 'off'; input.placeholder = have ? 'Saved ' + have : 'Paste your key';
+      var input = el('input', 'secret'); input.type = 'text'; input.name = 'isa-key-' + p; input.autocomplete = 'off'; input.placeholder = have ? 'Saved ' + have : 'Paste your key';
       var b = el('button', null, 'Save');
       b.addEventListener('click', function () {
         send({ isa: 'set', patch: { keyFor: p, key: input.value } }).then(function (s) { if (s) settings = s; input.value = ''; keys(); models.forEach(function (bx) { if (bx.querySelector('.prov').value === p) fillModels(bx, modelOf(bx)); }); });

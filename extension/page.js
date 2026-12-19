@@ -183,7 +183,9 @@
 
   function statsKey() {
     var o = { key: 'D', code: 'KeyD', keyCode: 68, which: 68, ctrlKey: true, altKey: true, shiftKey: true, bubbles: true, cancelable: true };
-    var t = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body;
+    // Never into Isa's panel: its key guard keeps keys from the site, so Netflix would never see this one and the
+    // stats panel would stay open (and later show) instead of closing.
+    var t = document.activeElement && document.activeElement !== document.body && document.activeElement.id !== 'isa-ask-host' ? document.activeElement : document.body;
     try { t.dispatchEvent(new KeyboardEvent('keydown', o)); t.dispatchEvent(new KeyboardEvent('keyup', o)); } catch (e) { /* ignore */ }
   }
   function textOf(el) { return el.tagName === 'TEXTAREA' ? el.value : el.textContent; }

@@ -75,7 +75,7 @@
     // settings, history, inspector
     '.group{border-radius:16px;background:rgba(255,255,255,.05);display:flex;flex-direction:column;flex:none}',
     '.row{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:48px;padding:0 14px;font-size:14px}',
-    '.row select,.row input[type=password],.row input[type=text]{max-width:190px;min-width:0;flex:1 1 auto;text-align:right;border:0;outline:0;background:transparent;color:#a9d8ff;font:inherit;font-size:14px}',
+    '.row select,.row input[type=text]{max-width:190px;min-width:0;flex:1 1 auto;text-align:right;border:0;outline:0;background:transparent;color:#a9d8ff;font:inherit;font-size:14px}',
     '.row select{appearance:none;-webkit-appearance:none;cursor:pointer;text-align-last:right}',
     '.row select option{background:#141826;color:#fff}',
     '.seg{display:flex;gap:4px;padding:4px;border-radius:16px;background:rgba(255,255,255,.05);flex:none}',
@@ -98,6 +98,9 @@
     '.try p{margin:0;font-size:13px;color:#c9cfdd;overflow-wrap:anywhere}',
     '.try pre{margin:0;max-height:180px;overflow:auto;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.35);font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.45;color:#d6dbe8;white-space:pre-wrap;overflow-wrap:anywhere}',
     '.iq{font-size:13px;font-weight:600;color:#eef1f7;padding:6px 4px 0}',
+    '.jtag{align-self:flex-start;margin-top:8px;font:500 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:5px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#9be7b0}.jtag.retry{color:#ffcf8a}.jtag.bad{color:#ff9a9a}.jtag:hover{background:rgba(255,255,255,.09)}',
+    '.jbody{margin-top:8px}.jline{font-size:12px;margin:6px 0 4px;color:#cfd5e2}.jline.good{color:#9be7b0}.jline.bad{color:#ff9a9a}.jraw{margin:0;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:rgba(255,255,255,.05);border-radius:10px;padding:8px 10px;font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfe6ff}',
+    'input.secret{-webkit-text-security:disc}input[type=search]::-webkit-search-cancel-button{display:none}',
     '@keyframes spin{to{transform:rotate(360deg)}}',
     '@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}',
     '@keyframes rise{from{opacity:0;transform:translateY(8px)}}',

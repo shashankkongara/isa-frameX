@@ -611,7 +611,8 @@
       try { localStorage.setItem('isaFrameXQuality', msg.on ? 'on' : 'off'); } catch (e) { /* ignore */ }
       setTimeout(function () { location.reload(); }, 50);
     }
-    askPage().then(function (page) {
+    // Isa only needs the fill state: asking the page would open Netflix's stats panel, which only the popup needs.
+    (msg.light ? Promise.resolve(null) : askPage()).then(function (page) {
       var quality = true;
       try { quality = localStorage.getItem('isaFrameXQuality') !== 'off'; } catch (e) { /* default on */ }
       var g = currentGeom(v), ratioZoom = {};
