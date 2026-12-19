@@ -3,7 +3,7 @@
 const api = globalThis.browser || globalThis.chrome;
 
 // Isa, the assistant: the reply check, the provider clients and the worker that answers the panel.
-try { importScripts('isa/schema.js', 'isa/stream.js', 'isa/captions.js', 'isa/providers.js', 'isa/brain.js', 'isa/worker.js'); }
+try { importScripts('isa/schema.js', 'isa/stream.js', 'isa/captions.js', 'isa/providers.js', 'isa/brain.js', 'isa/baseline.js', 'isa/worker.js'); }
 catch (e) { console.warn('[ISA FrameX] Isa did not load', e); }
 const SITES = /^https?:\/\/([^/]+\.)?(youtube\.com|netflix\.com)(\/|$)/;
 

@@ -239,3 +239,14 @@ Not built: suggestions that appear over the video by themselves.
 - Pinning the video size broke `margin: auto` centring → measure and correct (see Fill engine).
 - Browsers require `version` in the manifest and show it on their extensions pages; it can't be hidden.
 - Changing Netflix's player may be against its terms of use; say so in the README.
+
+
+## Assignment version (branch `assignment`)
+
+Built on the Beta, named "ISA FrameX Assignment". Adds token counts and timing to every reply (`usage` from each
+provider's stream: Gemini `usageMetadata` incl. thinking, Ollama `prompt_eval_count`/`eval_count`, Claude
+`message_start`/`message_delta`, OpenAI `response.completed`; `brain.ask` returns `ms`, `firstMs`, `usage` summed
+over the retry), the baseline task set (`isa/baseline.js`), the Baseline page (`assignment.html`, runs in the
+worker over a `bench` port so keys stay there; `keyFor` saves a key without switching provider) and
+`tools/baseline.js`. Prices live in `baseline.PRICES` (checked 2026-12-18; Gemini 3.8 Flash's price doubles on
+2027-01-01). A 429 waits 20 s and retries the task twice at most. See `ASSIGNMENT.md`.

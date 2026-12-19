@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Isa · Assignment</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="assignment.css"></head>
+<body>
+<header><h1>Isa <span>Assignment</span></h1><p>Streaming · JSON schema with one retry · Baseline on two models</p></header>
+
+<section class="card" id="setup">
+  <h2>Models</h2>
+  <div class="models">
+    <div class="model" data-i="0">
+      <label>Model A</label>
+      <div class="row"><select class="prov"></select><input class="name" list="known" spellcheck="false"></div>
+    </div>
+    <div class="model" data-i="1">
+      <label>Model B</label>
+      <div class="row"><select class="prov"></select><input class="name" list="known" spellcheck="false"></div>
+    </div>
+  </div>
+  <datalist id="known">
+    <option value="gemini-3.8-flash"><option value="gemini-3.5-flash-lite"><option value="gemini-3.1-flash-lite">
+    <option value="llama3.2"><option value="qwen3:4b"><option value="claude-haiku-5-5"><option value="claude-opus-5-5">
+  </datalist>
+  <div class="keys" id="keys"></div>
+  <div class="row opts">
+    <label class="inline">Break replies <select id="brk"><option value="">Off</option></select></label>
+    <label class="inline">Pause between requests <select id="gap"><option value="0">None</option><option value="4000" selected>4 s (free tier)</option><option value="7000">7 s</option></select></label>
+  </div>
+  <div class="row go"><button id="run" class="primary">Run baseline</button><button id="stop" disabled>Stop</button><span id="state"></span></div>
+</section>
+
+<section class="card" id="live" hidden>
+  <h2>Now <span id="now"></span></h2>
+  <div class="bar"><i id="prog"></i></div>
+  <p id="stream" class="stream"></p>
+  <p id="note" class="note"></p>
+</section>
+
+<section class="card" id="results" hidden>
+  <h2>Results</h2>
+  <table id="sum"><thead><tr><th>Model</th><th>Success</th><th>Valid JSON<br><small>first try</small></th><th>Valid JSON<br><small>after retry</small></th><th>Median latency<br><small>first text / full</small></th><th>Cost<br><small>12 tasks</small></th></tr></thead><tbody></tbody></table>
+  <div class="row go"><button id="copy">Copy table</button><button id="dl">Download CSV</button><span id="copied"></span></div>
+  <h3>Every task</h3>
+  <table id="tasks"><thead><tr><th>Task</th></tr></thead><tbody></tbody></table>
+  <p class="foot" id="foot"></p>
+</section>
+<script src="isa/stream.js"></script>
+<script src="isa/providers.js"></script>
+<script src="assignment.js"></script>
+</body></html>

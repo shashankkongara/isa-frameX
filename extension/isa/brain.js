@@ -111,11 +111,17 @@
 
     var attempts = [], sources = [], ctx = { duration: o.context && o.context.duration, voice: !!o.audio };
     var looked = !!o.image, failures = 0;
+    // Measured for the baseline runs: time to the first piece of the reply, time to the end, and tokens over
+    // every request this question took (a retry costs a second request).
+    var now = function () { return typeof performance !== 'undefined' ? performance.now() : Date.now(); };
+    var t0 = now(), firstMs = null, usage = { input: 0, output: 0, known: false };
+    var stats = function () { return { ms: Math.round(now() - t0), firstMs: firstMs, usage: usage.known ? { input: usage.input, output: usage.output } : null }; };
     for (var n = 1; n <= 3; n++) {
       var raw = '';
       // A provider that starts its reply over (after a web search, or a refused search) says so.
       var reset = function () { raw = ''; };
-      var res = await o.call(messages, function (d) { raw += d; var a = stream.partialAnswer(raw); if (a) emit('delta', { answer: a }); }, reset);
+      var res = await o.call(messages, function (d) { if (firstMs == null) firstMs = Math.round(now() - t0); raw += d; var a = stream.partialAnswer(raw); if (a) emit('delta', { answer: a }); }, reset);
+      if (res.usage) { usage.known = true; usage.input += res.usage.input || 0; usage.output += res.usage.output || 0; }
       raw = res.text != null ? res.text : raw;
       if (res.sources && res.sources.length) sources = res.sources;
       var breakNow = o.breakMode && (failures === 0 || o.breakMode === 'both');
@@ -136,7 +142,7 @@
           continue;
         }
         if (!c.value.answer.trim() && !c.value.actions.length && !c.value.moments.length) c.value.answer = 'I couldn\'t make that out.';
-        return { ok: true, reply: c.value, sources: sources, looked: !!ask1.image, attempts: attempts };
+        return Object.assign({ ok: true, reply: c.value, sources: sources, looked: !!ask1.image, attempts: attempts }, stats());
       }
       if (++failures === 2) break;
       var again = retryMessage(c.error);
@@ -145,7 +151,7 @@
       messages.push({ role: 'assistant', content: raw || '(empty)' });
       messages.push({ role: 'user', content: again });
     }
-    return { ok: false, sources: [], looked: looked, attempts: attempts, error: 'I couldn\'t answer that. Try again.' };
+    return Object.assign({ ok: false, sources: [], looked: looked, attempts: attempts, error: 'I couldn\'t answer that. Try again.' }, stats());
   }
 
   var api = { SYSTEM: SYSTEM, describe: describe, damage: damage, BREAK_MODES: BREAK_MODES, retryMessage: retryMessage, ask: ask };

@@ -91,10 +91,12 @@
     var model = String(o.model).replace(/^models\//, '');
     var url = o.base + '/v1beta/models/' + encodeURIComponent(model) + ':streamGenerateContent?alt=sse';
     async function run(search) {
-      var text = '', sources = [], seen = {}, blocked = '', errored = '';
+      var text = '', sources = [], seen = {}, blocked = '', errored = '', usage = null;
       var reader = S.sseEvents(function (ev) {
         var j; try { j = JSON.parse(ev.data); } catch (e) { return; }
         if (j.error) { errored = findMessage(j) || 'Gemini reported an error.'; return; }
+        // Token counts come with the stream (the last count is the total); thinking is billed as output.
+        if (j.usageMetadata) { var u = j.usageMetadata; usage = { input: u.promptTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) }; }
         if (j.promptFeedback && j.promptFeedback.blockReason) blocked = j.promptFeedback.blockReason;
         (j.candidates || []).forEach(function (c) {
           ((c.content && c.content.parts) || []).forEach(function (p) {
@@ -111,7 +113,7 @@
       await postStream('gemini', url, { 'x-goog-api-key': o.key }, geminiBody(o, search), reader, o.signal, o.fetch);
       if (errored) throw fail(errored, 0);
       if (blocked && !text) throw fail('Gemini blocked the question (' + blocked + ').', 0);
-      return { text: text, sources: sources, searched: search };
+      return { text: text, sources: sources, searched: search, usage: usage };
     }
     return withSearch('gemini', model, o, run);
   }
@@ -128,16 +130,17 @@
   }
 
   async function ollama(o, onDelta) {
-    var text = '', errored = '';
+    var text = '', errored = '', usage = null;
     var reader = S.ndjsonLines(function (j) {
       if (j.error) { errored = String(j.error); return; }
+      if (j.done) usage = { input: j.prompt_eval_count || 0, output: j.eval_count || 0 };
       var t = j.message && j.message.content;
       if (typeof t === 'string' && t) { text += t; onDelta(t); }
     });
     var messages = [{ role: 'system', content: o.system }].concat(o.messages.map(function (m) { var x = { role: m.role, content: m.content }; if (m.image) x.images = [m.image.data]; return x; }));
     await postStream('ollama', o.base + '/api/chat', {}, { model: o.model, messages: messages, stream: true, format: o.schema, options: { temperature: 0.2 } }, reader, o.signal, o.fetch);
     if (errored) throw fail('Ollama: ' + errored.slice(0, 200), 0);
-    return { text: text, sources: [], searched: false };
+    return { text: text, sources: [], searched: false, usage: usage };
   }
 
   function addSource(list, seen, url, title) {
@@ -147,10 +150,12 @@
 
   async function anthropic(o, onDelta) {
     function run(search) {
-      var text = '', stop = '', errored = '', sources = [], seen = {};
+      var text = '', stop = '', errored = '', sources = [], seen = {}, usage = { input: 0, output: 0 };
       var reader = S.sseEvents(function (ev) {
         var j; try { j = JSON.parse(ev.data); } catch (e) { return; }
         if (j.type === 'error') { errored = findMessage(j) || 'Claude reported an error.'; return; }
+        if (j.type === 'message_start' && j.message && j.message.usage) usage.input = (j.message.usage.input_tokens || 0) + (j.message.usage.cache_read_input_tokens || 0) + (j.message.usage.cache_creation_input_tokens || 0);
+        if (j.type === 'message_delta' && j.usage && j.usage.output_tokens != null) usage.output = j.usage.output_tokens;
         if (j.type === 'content_block_start' && j.content_block) {
           var cb = j.content_block;
           // Anything said before a search is not the reply: the reply is the text after the last search.
@@ -170,7 +175,7 @@
         { 'x-api-key': o.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body, reader, o.signal, o.fetch).then(function () {
         if (errored) throw fail(errored, 0);
         if (stop === 'refusal') throw fail('Claude declined to answer that.', 0);
-        return { text: text, sources: sources, searched: search };
+        return { text: text, sources: sources, searched: search, usage: usage.input || usage.output ? usage : null };
       });
     }
     return withSearch('anthropic', o.model, o, run);
@@ -178,7 +183,7 @@
 
   async function openai(o, onDelta) {
     function run(search) {
-      var text = '', errored = '', sources = [], seen = {};
+      var text = '', errored = '', sources = [], seen = {}, usage = null;
       var cite = function (a) { if (a && a.type === 'url_citation') addSource(sources, seen, a.url, a.title); };
       var reader = S.sseEvents(function (ev) {
         var j; try { j = JSON.parse(ev.data); } catch (e) { return; }
@@ -188,6 +193,7 @@
         if (j.type === 'response.completed' && j.response && Array.isArray(j.response.output)) j.response.output.forEach(function (it) {
           ((it && it.content) || []).forEach(function (c) { ((c && c.annotations) || []).forEach(cite); });
         });
+        if (j.type === 'response.completed' && j.response && j.response.usage) usage = { input: j.response.usage.input_tokens || 0, output: j.response.usage.output_tokens || 0 };
         if (j.type === 'error' || j.type === 'response.failed') errored = findMessage(j.response || j) || 'OpenAI reported an error.';
       });
       var body = { model: o.model, instructions: o.system, stream: true, store: false,
@@ -199,7 +205,7 @@
       if (search) body.tools = [{ type: 'web_search' }];
       return postStream('openai', o.base + '/v1/responses', { authorization: 'Bearer ' + o.key }, body, reader, o.signal, o.fetch).then(function () {
         if (errored) throw fail(errored, 0);
-        return { text: text, sources: sources, searched: search };
+        return { text: text, sources: sources, searched: search, usage: usage };
       });
     }
     return withSearch('openai', o.model, o, run);
@@ -208,7 +214,7 @@
   var CLIENTS = { gemini: gemini, ollama: ollama, anthropic: anthropic, openai: openai };
 
   // o: { provider, model, key, base?, system, messages: [{ role: 'user' | 'assistant', content }], schema,
-  //      search?, signal?, fetch? }.  Resolves to { text, sources, searched }.
+  //      search?, signal?, fetch? }.  Resolves to { text, sources, searched, usage: { input, output } tokens or null }.
   function chat(o, onDelta) {
     var p = PROVIDERS[o.provider];
     if (!p) return Promise.reject(fail('Unknown provider.', 0));

@@ -4,7 +4,7 @@
   'use strict';
   var api = root.browser || root.chrome, ISA = root.ISA;
   var DEFAULTS = { provider: 'gemini', models: { gemini: 'gemini-3.8-flash', ollama: '', anthropic: 'claude-opus-5-5', openai: 'gpt-6.2-sol' },
-    keys: {}, bases: {}, search: true, inspector: false, voice: true, button: true };
+    keys: {}, bases: {}, search: true, inspector: true, voice: true, button: true };
 
   function load() {
     return new Promise(function (resolve) {
@@ -18,7 +18,7 @@
     s = s || {};
     return { provider: ISA.providers.PROVIDERS[s.provider] ? s.provider : DEFAULTS.provider,
       models: Object.assign({}, DEFAULTS.models, s.models), keys: Object.assign({}, s.keys), bases: Object.assign({}, s.bases),
-      search: s.search !== false, inspector: !!s.inspector, voice: s.voice !== false, button: s.button !== false };
+      search: s.search !== false, inspector: s.inspector !== false, voice: s.voice !== false, button: s.button !== false };
   }
   function save(s) { try { api.storage.local.set({ isaSettings: s }); } catch (e) { /* storage unavailable */ } }
 
@@ -43,6 +43,8 @@
         var c = msg.patch || {};
         if (c.provider && ISA.providers.PROVIDERS[c.provider]) s.provider = c.provider;
         if (c.model != null) s.models[s.provider] = String(c.model).slice(0, 120);
+        // The Baseline page saves a key for a provider without making it the one Isa uses.
+        if (c.keyFor && ISA.providers.PROVIDERS[c.keyFor] && c.key != null) { var kf = String(c.key).trim().slice(0, 400); if (kf) s.keys[c.keyFor] = kf; else delete s.keys[c.keyFor]; save(s); return respond(publicView(s)); }
         if (c.key != null) { var k = String(c.key).trim().slice(0, 400); if (k) s.keys[s.provider] = k; else delete s.keys[s.provider]; }
         if (c.search != null) s.search = !!c.search;
         if (c.inspector != null) s.inspector = !!c.inspector;
@@ -89,6 +91,35 @@
       respond(null);
     });
     return true;
+  });
+
+  // The Baseline page (assignment.html): runs the task set on two models here, where the keys are, and reports
+  // each step back so the page can show the reply streaming in and fill the table.
+  api.runtime.onConnect.addListener(function (port) {
+    if (port.name !== 'bench' || !ISA.baseline) return;
+    var ctl = null, open = true;
+    function send(m) { if (open) try { port.postMessage(m); } catch (e) { open = false; } }
+    port.onDisconnect.addListener(function () { open = false; if (ctl) ctl.abort(); });
+    port.onMessage.addListener(function (msg) {
+      if (!msg) return;
+      if (msg.t === 'stop') { if (ctl) ctl.abort(); return; }
+      if (msg.t !== 'run' || !Array.isArray(msg.models)) return;
+      if (ctl) ctl.abort();
+      var mine = ctl = new AbortController();
+      load().then(function (s) {
+        var models = msg.models.slice(0, 4).filter(function (m) { return m && ISA.providers.PROVIDERS[m.provider] && m.model; }).map(function (m) {
+          return { provider: m.provider, model: String(m.model).slice(0, 120), key: s.keys[m.provider], base: s.bases[m.provider] };
+        });
+        var missing = models.filter(function (m) { return ISA.providers.PROVIDERS[m.provider].needsKey && !m.key; });
+        if (missing.length) return send({ t: 'error', message: 'Add your ' + ISA.providers.PROVIDERS[missing[0].provider].name + ' key first.' });
+        return ISA.baseline.run({ models: models, tasks: msg.tasks, breakMode: msg.breakMode || '', signal: mine.signal, gap: msg.gap || 0 }, function (type, d) {
+          send({ t: type, data: type === 'row' ? Object.assign({}, d, { attempts: d.attempts.map(function (a) { return { ok: a.ok, error: a.error, raw: String(a.raw || '').slice(0, 4000), damaged: a.damaged }; }) }) : d });
+        }).then(function (out) { send({ t: 'done', summary: out.summary, markdown: ISA.baseline.markdown(out.summary), csv: ISA.baseline.csv(out.rows) }); });
+      }).catch(function (e) {
+        if (e && e.name === 'AbortError') return send({ t: 'stopped' });
+        send({ t: 'error', message: (e && e.message) || 'The run failed.' });
+      });
+    });
   });
 
   api.runtime.onConnect.addListener(function (port) {

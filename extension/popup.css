@@ -120,3 +120,6 @@ kbd { font:inherit; font-size:10px; padding:1px 5px; border:1px solid #2c2c33; b
 .isa.off .isa-orb { filter:saturate(.3) brightness(.7); box-shadow:none; cursor:default; transform:none; }
 .isa.off .isa-orb i { animation:none; }
 @media (prefers-reduced-motion:reduce) { .isa-orb i { animation:none; } .isa-orb, .isa-send { transition:none; } }
+
+footer a { color:var(--dim); text-decoration:underline; text-underline-offset:2px; }
+footer a:hover { color:var(--text); }

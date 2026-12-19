@@ -175,3 +175,11 @@ isa.form.addEventListener('submit', async (e) => {
 });
 isa.orb.addEventListener('click', async () => { if (!isa.tab) return; await toTab({ isaPanel: isa.ready ? 'open' : 'settings' }); window.close(); });
 isa.show.addEventListener('change', async () => { try { await api.runtime.sendMessage({ isa: 'set', patch: { button: isa.show.checked } }); } catch (e) { /* worker asleep */ } });
+
+// Assignment version: the Baseline page (two models, the task set, the table).
+document.getElementById('bench').addEventListener('click', (e) => {
+  e.preventDefault();
+  const url = (globalThis.browser || globalThis.chrome).runtime.getURL('assignment.html');
+  (globalThis.browser || globalThis.chrome).tabs.create({ url });
+  window.close();
+});
