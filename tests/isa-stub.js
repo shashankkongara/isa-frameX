@@ -26,7 +26,7 @@ function baselineReply(q, lite, rejectedBefore) {
 
 function replyFor(question, rejectedBefore, picture, anyPicture, lite) {
   const q = String(question).toLowerCase();
-  const b = baselineReply(q.trim(), lite, rejectedBefore);
+  const b = baselineReply(q.trim().split('\n')[0].trim(), lite, rejectedBefore);
   if (b) return b;
   const say = (a) => JSON.stringify({ answer: '[Test server] ' + a, moments: [], actions: [], follow_ups: [] });
   // Questions about the picture: ask to look when none came, describe it when one did.

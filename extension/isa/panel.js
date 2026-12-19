@@ -93,11 +93,13 @@
     head.appendChild(h('div', 'brand', 'Isa'));
     head.appendChild(h('div', 'grow'));
     ui.bInspect = iconBtn('Reply inspector', ['M9 4H8a2 2 0 0 0-2 2v3a2 2 0 0 1-2 2 2 2 0 0 1 2 2v3a2 2 0 0 0 2 2h1', 'M15 4h1a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2 2 2 0 0 0-2 2v3a2 2 0 0 1-2 2h-1'], function () { show(view === 'inspect' ? 'chat' : 'inspect'); });
+    // Compare: the panel widens to the left and two models answer the same question side by side.
+    ui.bCompare = iconBtn('Compare models', ['M4 5h6v14H4z', 'M14 5h6v14h-6z'], function () { show(view === 'compare' ? 'chat' : 'compare'); });
     ui.bNew = iconBtn('New chat', ['M12 5v14', 'M5 12h14'], function () { startNewChat(); show('chat'); focusInput(); });
     ui.bHistory = iconBtn('History', ['M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z', 'M12 8v4l3 2'], function () { show(view === 'history' ? 'chat' : 'history'); });
     ui.bSettings = iconBtn('Settings', ['M4 7h10', 'M18 7h2', 'M4 17h2', 'M10 17h10', 'M16 5v4', 'M8 15v4'], function () { show(view === 'settings' ? 'chat' : 'settings'); });
     ui.bClose = iconBtn('Close', ['M6 6l12 12', 'M18 6L6 18'], function () { setOpen(false); });
-    [ui.bInspect, ui.bNew, ui.bHistory, ui.bSettings, ui.bClose].forEach(function (b) { head.appendChild(b); });
+    [ui.bInspect, ui.bCompare, ui.bNew, ui.bHistory, ui.bSettings, ui.bClose].forEach(function (b) { head.appendChild(b); });
     panel.appendChild(head);
 
     var ow = h('div', 'orbwrap'), orb = h('div', 'orb');
@@ -119,15 +121,15 @@
     panel.appendChild(ow);
 
     ui.vChat = h('div', 'view on'); ui.vChat.setAttribute('aria-live', 'polite');
-    ui.vHistory = h('div', 'view'); ui.vSettings = h('div', 'view'); ui.vInspect = h('div', 'view');
-    [ui.vChat, ui.vHistory, ui.vSettings, ui.vInspect].forEach(function (v) { panel.appendChild(v); });
+    ui.vHistory = h('div', 'view'); ui.vSettings = h('div', 'view'); ui.vInspect = h('div', 'view'); ui.vCompare = h('div', 'view cmp');
+    [ui.vChat, ui.vHistory, ui.vSettings, ui.vInspect, ui.vCompare].forEach(function (v) { panel.appendChild(v); });
 
     ui.chips = h('div', 'chips'); panel.appendChild(ui.chips);
     var bar = ui.bar = h('div', 'bar');
     ui.input = h('input'); ui.input.type = 'text'; ui.input.id = 'isa-q'; ui.input.placeholder = 'Ask Isa'; ui.input.autocomplete = 'off';
     ui.input.setAttribute('aria-label', 'Ask Isa'); ui.input.maxLength = 2000;
     ui.send = h('button', 'send'); ui.send.type = 'button';
-    ui.send.addEventListener('click', function () { if (busy) stop(); else submit(); });
+    ui.send.addEventListener('click', function () { if (view === 'compare') { if (cmpBusy) cmpStop(); else submit(); } else if (busy) stop(); else submit(); });
     bar.appendChild(ui.input);
     // The mic is only there when this browser can listen.
     if (ISA.speech.canListen()) {
@@ -138,7 +140,7 @@
     }
     bar.appendChild(ui.send);
     panel.appendChild(bar);
-    setSendIcon(false);
+    syncSend();
 
     shadow.appendChild(panel);
     // Clicks and scrolling in the panel are the panel's own: the player underneath must not pause or seek.
@@ -152,7 +154,8 @@
     ui.send.setAttribute('aria-label', stopIcon ? 'Stop' : 'Send');
     ui.send.appendChild(stopIcon ? icon(['M7 7h10v10H7z'], true) : icon(['M12 19V5', 'M6 11l6-6 6 6']));
   }
-  function focusInput() { if (ui.input && view === 'chat') setTimeout(function () { try { ui.input.focus({ preventScroll: true }); } catch (e) { ui.input.focus(); } }, 30); }
+  function syncSend() { if (ui.send) setSendIcon(view === 'compare' ? !!cmpBusy : !!busy); }
+  function focusInput() { if (ui.input && (view === 'chat' || view === 'compare')) setTimeout(function () { try { ui.input.focus({ preventScroll: true }); } catch (e) { ui.input.focus(); } }, 30); }
 
   function mount() {
     var parent = document.fullscreenElement || document.webkitFullscreenElement || document.documentElement;
@@ -171,7 +174,7 @@
     if (!host || !isOpen) return;
     var r = playerRect(), w = r.right - r.left, hgt = r.bottom - r.top;
     var gap = w < 560 ? 8 : 16, bottomGap = hgt < 460 ? 56 : 84;
-    var pw = Math.min(372, Math.max(260, w - gap * 2));
+    var pw = Math.min(view === 'compare' ? 820 : 372, Math.max(260, w - gap * 2));
     var ph = Math.max(260, hgt - gap - bottomGap);
     var top = r.top + gap;
     // A player scrolled partly out of view: keep the panel on screen.
@@ -179,6 +182,7 @@
     var s = ui.panel.style;
     s.width = pw + 'px'; s.height = ph + 'px'; s.top = top + 'px'; s.left = Math.max(8, r.right - gap - pw) + 'px';
     ui.panel.classList.toggle('small', ph < 420);
+    ui.panel.classList.toggle('tight', pw < 600);
   }
   var placeTimer = 0, orbOff = 0;
   function setOpen(on) {
@@ -203,18 +207,26 @@
     document.addEventListener(t, function () { if (host && isOpen) { mount(); setTimeout(place, 60); setTimeout(place, 300); } });
   });
 
+  var narrowTimer = 0;
   function show(v) {
+    // Leaving Compare: the panel narrows first, then the view fades in at its final width (no text reflowing).
+    if (view === 'compare' && v !== 'compare' && ui.panel) { ui.panel.classList.add('narrowing'); clearTimeout(narrowTimer); narrowTimer = setTimeout(function () { ui.panel.classList.remove('narrowing'); }, 700); }
     view = v;
     ui.vChat.classList.toggle('on', v === 'chat'); ui.vHistory.classList.toggle('on', v === 'history');
-    ui.vSettings.classList.toggle('on', v === 'settings'); ui.vInspect.classList.toggle('on', v === 'inspect');
-    ui.bHistory.classList.toggle('on', v === 'history'); ui.bSettings.classList.toggle('on', v === 'settings'); ui.bInspect.classList.toggle('on', v === 'inspect');
-    ui.bar.style.display = v === 'chat' ? '' : 'none';
+    ui.vSettings.classList.toggle('on', v === 'settings'); ui.vInspect.classList.toggle('on', v === 'inspect'); ui.vCompare.classList.toggle('on', v === 'compare');
+    ui.bHistory.classList.toggle('on', v === 'history'); ui.bSettings.classList.toggle('on', v === 'settings'); ui.bInspect.classList.toggle('on', v === 'inspect'); ui.bCompare.classList.toggle('on', v === 'compare');
+    ui.panel.classList.toggle('wide', v === 'compare');
+    ui.input.placeholder = v === 'compare' ? 'Ask both models' : 'Ask Isa';
+    ui.bar.style.display = v === 'chat' || v === 'compare' ? '' : 'none';
+    if (ui.mic) ui.mic.style.display = v === 'compare' ? 'none' : '';
     ui.chips.style.display = v === 'chat' ? '' : 'none';
     ui.panel.classList.toggle('empty', v === 'chat' && !chat.turns.length && !busy);
     if (v === 'history') renderHistory();
     if (v === 'settings') renderSettings();
     if (v === 'inspect') renderInspect();
-    if (v === 'chat') focusInput();
+    if (v === 'compare') renderCompare();
+    syncSend(); place();
+    if (v === 'chat' || v === 'compare') focusInput();
   }
   function orbState(s) {
     ui.panel.classList.toggle('think', s === 'think'); ui.panel.classList.toggle('speak', s === 'speak'); ui.panel.classList.toggle('hear', s === 'hear');
@@ -375,9 +387,9 @@
   }
   // The structured reply behind the answer, shown in the chat itself: a small tag saying whether the JSON passed
   // the schema check (first time, after the retry, or not at all), and one click opens the JSON and any error.
-  function jsonTag(box, turn) {
+  function jsonTag(box, turn, always) {
     var c = turn.check;
-    if (!c || !c.length || !(settings && settings.inspector)) return;
+    if (!c || !c.length || !(always || (settings && settings.inspector))) return;
     var ok = !turn.failed, label = ok ? (c.length > 1 ? 'JSON \u2713 valid after 1 retry' : 'JSON \u2713 valid') : 'JSON \u2717 rejected twice';
     var tag = h('button', 'jtag ' + (ok ? (c.length > 1 ? 'retry' : 'good') : 'bad'), label); tag.type = 'button'; tag.setAttribute('aria-expanded', 'false');
     var body = h('div', 'jbody'); body.style.display = 'none';
@@ -754,7 +766,7 @@
     busy = null;
     turn.q = b.q; chat.turns.push(turn);
     finishAnswer(b.slot, turn);
-    orbState(''); setSendIcon(false);
+    orbState(''); syncSend();
     renderChips(turn.reply ? turn.reply.follow_ups : []);
     saveChat();
     // A question asked aloud is answered aloud.
@@ -766,12 +778,15 @@
     // Send while the mic is on means "I'm done talking": the words go once, through the listening path.
     if (hearing) { hearing.finish(); return; }
     if (transcribing) return;
-    var t = ui.input.value.trim(); if (!t || busy) return;
+    var t = ui.input.value.trim();
+    if (view === 'compare') { if (!t || cmpBusy) return; ui.input.value = ''; return askCompare(t); }
+    if (!t || busy) return;
     // Typing is not voice mode.
     if (voiceMode) setVoice(false);
     ui.input.value = ''; ask(t);
   }
   function onKey(e) {
+    if (e.key === 'Escape' && view === 'compare') { if (cmpBusy) cmpStop(); else show('chat'); return; }
     if (e.key === 'Escape') { if (voiceMode) setVoice(false); else if (hearing) hearing.cancel(); else if (talking) hush(); else if (busy) stop(); else setOpen(false); return; }
     if (e.key === 'Enter' && !e.isComposing && e.composedPath()[0] === ui.input) { e.preventDefault(); submit(); }
   }
@@ -799,7 +814,7 @@
         endTurn(b, { reply: { answer: notes.length ? notes.join(' ') : quick.say, moments: [], actions: quick.actions, follow_ups: [] }, quick: true });
       });
     }
-    setSendIcon(true); orbState('think'); b.slot.status.textContent = 'Thinking'; if (voiceMode) voiceLabel('Thinking');
+    syncSend(); orbState('think'); b.slot.status.textContent = 'Thinking'; if (voiceMode) voiceLabel('Thinking');
     refreshSettings().then(function () {
       if (busy !== b) return;
       if (settings && !settings.ready) { endTurn(b, { failed: 'Add your ' + settings.providers[settings.provider].name + ' key in Settings.' }); show('settings'); return; }
@@ -823,6 +838,207 @@
     });
   }
 
+  // ---------- compare ----------
+  // One question, two models, side by side: the same video context and (when "Frame" is on) the same picture of
+  // the frame go to both. Each column shows its answer as it arrives, then its time, tokens, cost and JSON check.
+  // Nothing is done to the player from here; a moment can still be clicked to jump there.
+  var cmpRounds = [], cmpBusy = null, cmpPort = null, cmpLists = {}, cmpPicks = null, cmpFrame = true, cmpSeq = 0;
+  function cmpStore(value) {
+    return new Promise(function (resolve) {
+      try {
+        if (value === undefined) { var p = api.storage.local.get('isaCompare', function (o) { if (!p || !p.then) resolve((o && o.isaCompare) || {}); }); if (p && p.then) p.then(function (o) { resolve((o && o.isaCompare) || {}); }, function () { resolve({}); }); }
+        else { api.storage.local.set({ isaCompare: value }); resolve(); }
+      } catch (e) { resolve({}); }
+    });
+  }
+  function cmpSave() { cmpStore({ picks: cmpPicks, frame: cmpFrame }); }
+  // Models that make pictures, sound or transcripts, or drive a robot, can't answer a question here.
+  var NOT_CHAT = /banana|image|tts|transcribe|live|robotics|computer-use|customtools|embedding|decision|genie|veo|lyria|imagen/i;
+  function cmpReady(p) { var P = settings && settings.providers[p]; return !!P && (!P.needsKey || !!settings.keys[p]); }
+  // The models that can answer: every provider with a key (Ollama when it runs on this computer).
+  function cmpLoadLists() {
+    return Promise.all(Object.keys(settings.providers).filter(function (p) { return cmpReady(p) && !cmpLists[p]; }).map(function (p) {
+      return send({ isa: 'models', provider: p }).then(function (r) { cmpLists[p] = (r && r.models && r.models.length ? r.models : settings.providers[p].models).filter(function (m) { return !NOT_CHAT.test(m); }).slice(0, 40); });
+    }));
+  }
+  function cmpDefaults() {
+    var a = { provider: settings.provider, model: settings.models[settings.provider] };
+    var list = cmpLists[a.provider] || [], other = list.filter(function (m) { return m !== a.model; });
+    var lite = other.filter(function (m) { return /lite|haiku|mini|flash/i.test(m); })[0];
+    return [a, { provider: a.provider, model: lite || other[0] || a.model }];
+  }
+  function cmpLabel(pick) { return pick ? ISA.providers.displayName(pick.model) : ''; }
+  function renderCompare() {
+    var v = ui.vCompare;
+    if (!settings) { clear(v); v.appendChild(h('div', 'note', 'Loading')); return refreshSettings().then(function () { if (view === 'compare') renderCompare(); }); }
+    Promise.all([cmpStore(), cmpLoadLists()]).then(function (r) {
+      if (view !== 'compare') return;
+      var saved = r[0] || {};
+      if (!cmpPicks) { cmpPicks = saved.picks && saved.picks.length === 2 ? saved.picks : cmpDefaults(); if (saved.frame === false) cmpFrame = false; }
+      drawCompare();
+    });
+  }
+  function modelSelect(side) {
+    var sel = h('select', 'cpick'); sel.setAttribute('aria-label', side ? 'Model B' : 'Model A'); sel.id = 'isa-cmp-' + (side ? 'b' : 'a');
+    var cur = cmpPicks[side], found = false;
+    Object.keys(settings.providers).forEach(function (p) {
+      if (!cmpReady(p)) return;
+      var list = (cmpLists[p] || []).slice();
+      if (cur && cur.provider === p && cur.model && list.indexOf(cur.model) === -1) list.unshift(cur.model);
+      if (!list.length) return;
+      var g = h('optgroup'); g.label = settings.providers[p].name;
+      list.forEach(function (m) {
+        var o = h('option', '', ISA.providers.displayName(m)); o.value = p + '|' + m;
+        if (cur && cur.provider === p && cur.model === m) { o.selected = true; found = true; }
+        g.appendChild(o);
+      });
+      sel.appendChild(g);
+    });
+    if (!found && sel.options.length) { var f = sel.options[0].value.split('|'); cmpPicks[side] = { provider: f[0], model: f.slice(1).join('|') }; }
+    sel.addEventListener('change', function () { var f = sel.value.split('|'); cmpPicks[side] = { provider: f[0], model: f.slice(1).join('|') }; cmpSave(); });
+    return sel;
+  }
+  function drawCompare() {
+    var v = ui.vCompare; clear(v);
+    var top = h('div', 'ctop');
+    var a = h('label', 'cslot'); a.appendChild(h('span', 'ctag', 'A')); a.appendChild(modelSelect(0)); a.appendChild(icon(['M6 9l6 6 6-6']));
+    var b = h('label', 'cslot'); b.appendChild(h('span', 'ctag', 'B')); b.appendChild(modelSelect(1)); b.appendChild(icon(['M6 9l6 6 6-6']));
+    top.appendChild(a); top.appendChild(b);
+    var fr = h('button', 'cfr' + (cmpFrame ? ' on' : ''), 'Frame'); fr.type = 'button'; fr.setAttribute('aria-pressed', cmpFrame ? 'true' : 'false');
+    fr.title = 'Send the frame on screen with the question';
+    fr.addEventListener('click', function () { cmpFrame = !cmpFrame; fr.classList.toggle('on', cmpFrame); fr.setAttribute('aria-pressed', cmpFrame ? 'true' : 'false'); cmpSave(); });
+    top.appendChild(fr);
+    if (cmpRounds.length) {
+      var cl = h('button', 'clearall', 'Clear'); cl.type = 'button';
+      cl.addEventListener('click', function () { if (cmpBusy) cmpStop(); cmpRounds = []; drawCompare(); focusInput(); });
+      top.appendChild(cl);
+    }
+    v.appendChild(top);
+    ui.cList = h('div', 'clist'); v.appendChild(ui.cList);
+    if (!cmpRounds.length) ui.cList.appendChild(h('div', 'note cempty', 'Ask both models about what\'s on screen'));
+    cmpRounds.forEach(function (r) { drawRound(r); });
+    ui.cList.scrollTop = ui.cList.scrollHeight;
+  }
+  function usd(c) { return c == null ? 'price unknown' : c === 0 ? 'free' : c < 0.0001 ? '< $0.0001' : '$' + c.toFixed(c < 0.01 ? 4 : 3); }
+  function secs(ms) { return ms == null ? '' : (ms / 1000).toFixed(1) + ' s'; }
+  function drawRound(r) {
+    var box = h('div', 'cround'); r.el = box;
+    var qline = h('div', 'cq'); qline.appendChild(h('span', '', r.q));
+    if (r.framed) qline.appendChild(h('span', 'cfrm', r.framed === 'none' ? 'no frame' : 'with frame'));
+    box.appendChild(qline);
+    var grid = h('div', 'cgrid'); box.appendChild(grid);
+    r.cols = r.sides.map(function (sd, i) {
+      var col = h('div', 'ccol'), head = h('div', 'chead');
+      head.appendChild(h('span', 'ctag', i ? 'B' : 'A')); head.appendChild(h('b', '', cmpLabel(sd.pick)));
+      head.appendChild(h('div', 'grow')); var badges = h('div', 'cbadges'); head.appendChild(badges);
+      col.appendChild(head);
+      var body = h('div', 'a cbody'); col.appendChild(body);
+      var foot = h('div', 'cfoot'); col.appendChild(foot);
+      grid.appendChild(col);
+      var c = { col: col, body: body, foot: foot, badges: badges };
+      fillSide(c, sd);
+      return c;
+    });
+    markWinners(r);
+    ui.cList.appendChild(box);
+  }
+  function fillSide(c, sd) {
+    clear(c.body); clear(c.foot);
+    if (!sd.res) {
+      if (sd.text) renderText(c.body, sd.text); else c.body.appendChild(h('div', 'status', sd.retrying ? 'Checking the answer' : 'Thinking'));
+      return;
+    }
+    var res = sd.res;
+    if (!res.ok) c.body.appendChild(h('p', 'err', res.error || 'No answer.'));
+    else {
+      renderText(c.body, res.reply.answer || (res.reply.actions || []).length ? res.reply.answer || '' : '(empty answer)');
+      if (res.reply.moments && res.reply.moments.length) {
+        var ms = h('div', 'moments');
+        res.reply.moments.forEach(function (m) {
+          var b = h('button', 'moment'); b.type = 'button';
+          b.appendChild(h('span', '', m.label)); b.appendChild(h('span', 'tc', ISA.captions.stamp(m.seconds)));
+          b.addEventListener('click', function () { runActions([{ type: 'seek', value: m.seconds, text: '' }]); });
+          ms.appendChild(b);
+        });
+        c.body.appendChild(ms);
+      }
+      var acts = (res.reply.actions || []).filter(function (a) { return a.type !== 'look'; });
+      if (acts.length) c.body.appendChild(h('p', 'cwould', 'Would do: ' + acts.map(function (a) { return a.type.replace(/_/g, ' ') + (a.type === 'seek' ? ' ' + ISA.captions.stamp(a.value) : a.text ? ' ' + a.text : a.value ? ' ' + a.value : ''); }).join(', ')));
+    }
+    var st = h('div', 'cstats');
+    if (res.ms != null) st.appendChild(h('span', '', (res.firstMs != null ? secs(res.firstMs) + ' first text \u00b7 ' : '') + secs(res.ms) + ' total'));
+    if (res.usage) st.appendChild(h('span', '', res.usage.input.toLocaleString() + ' in \u00b7 ' + res.usage.output.toLocaleString() + ' out tokens'));
+    if (res.ok || res.usage) st.appendChild(h('span', 'ccost', usd(res.cost)));
+    c.foot.appendChild(st);
+    var line = h('div', 'cline');
+    var holder = h('div'); jsonTag(holder, { check: res.attempts, failed: res.ok ? '' : 'x' }, true);
+    if (holder.firstChild) line.appendChild(holder);
+    line.appendChild(h('div', 'grow'));
+    if (res.ok && sd.pick && !(settings.provider === sd.pick.provider && settings.models[sd.pick.provider] === sd.pick.model)) {
+      var use = h('button', 'cuse', 'Use in chat'); use.type = 'button'; use.title = 'Make this the model Isa uses';
+      use.addEventListener('click', function () { patch({ provider: sd.pick.provider }).then(function () { return patch({ model: sd.pick.model }); }).then(function () { use.textContent = 'In use'; use.disabled = true; }); });
+      line.appendChild(use);
+    }
+    c.foot.appendChild(line);
+  }
+  // When both are done: the quicker and the cheaper answer get a small badge.
+  function markWinners(r) {
+    r.cols.forEach(function (c) { clear(c.badges); });
+    var a = r.sides[0].res, b = r.sides[1].res;
+    if (!a || !b || !a.ok || !b.ok) return;
+    if (a.ms != null && b.ms != null && Math.abs(a.ms - b.ms) > 150) r.cols[a.ms < b.ms ? 0 : 1].badges.appendChild(h('span', 'cbadge', 'Faster'));
+    if (a.cost != null && b.cost != null && a.cost !== b.cost) r.cols[a.cost < b.cost ? 0 : 1].badges.appendChild(h('span', 'cbadge', 'Cheaper'));
+  }
+  function cmpConnect() {
+    if (cmpPort) return cmpPort;
+    cmpPort = api.runtime.connect({ name: 'compare' });
+    cmpPort.onMessage.addListener(function (m) {
+      var r = cmpBusy; if (!r || !m || m.id !== r.id) return;
+      var sd = r.sides[m.side], c = r.cols && r.cols[m.side]; if (!sd || sd.res) return;
+      if (m.t === 'delta' && m.answer) { sd.text = m.answer; sd.retrying = false; }
+      else if (m.t === 'retry') { sd.text = ''; sd.retrying = true; }
+      else if (m.t === 'done') {
+        sd.res = m.result || { ok: false, error: 'No answer.', attempts: [] };
+        if (sd.res.attempts) sd.res.attempts = sd.res.attempts.map(function (x) { return { ok: x.ok, error: x.error, raw: x.raw }; });
+      } else return;
+      if (c) fillSide(c, sd);
+      if (r.sides.every(function (x) { return x.res; })) { markWinners(r); cmpBusy = null; syncSend(); }
+      if (m.t !== 'delta' || ui.cList.scrollHeight - ui.cList.scrollTop - ui.cList.clientHeight < 120) ui.cList.scrollTop = ui.cList.scrollHeight;
+    });
+    cmpPort.onDisconnect.addListener(function () {
+      cmpPort = null;
+      var r = cmpBusy; if (!r) return;
+      r.sides.forEach(function (sd, i) { if (!sd.res) { sd.res = { ok: false, error: 'The connection was lost. Try again.', attempts: [] }; if (r.cols) fillSide(r.cols[i], sd); } });
+      cmpBusy = null; syncSend();
+    });
+    return cmpPort;
+  }
+  function cmpStop() {
+    var r = cmpBusy; if (!r) return;
+    try { if (cmpPort) cmpPort.postMessage({ t: 'stop' }); } catch (e) { /* gone */ }
+    r.sides.forEach(function (sd, i) { if (!sd.res) { sd.res = { ok: false, error: 'Stopped.', attempts: [] }; if (r.cols) fillSide(r.cols[i], sd); } });
+    cmpBusy = null; syncSend();
+  }
+  function askCompare(text) {
+    if (!cmpPicks || cmpBusy) return;
+    if (!cmpRounds.length) drawCompare();
+    var empty = ui.cList.querySelector('.cempty'); if (empty) empty.remove();
+    var r = cmpBusy = { id: 'c' + (++cmpSeq), q: text, sides: [{ pick: cmpPicks[0] }, { pick: cmpPicks[1] }], framed: '' };
+    cmpRounds.push(r); if (cmpRounds.length > 20) cmpRounds.shift();
+    if (cmpRounds.length === 1) drawCompare(); else { drawRound(r); ui.cList.scrollTop = ui.cList.scrollHeight; }
+    syncSend();
+    gather().then(function (ctx) {
+      if (cmpBusy !== r) return;
+      return (cmpFrame ? grabFrame() : Promise.resolve(null)).then(function (img) {
+        if (cmpBusy !== r) return;
+        r.framed = cmpFrame ? (img ? 'frame' : 'none') : '';
+        var fl = r.el && r.el.querySelector('.cq'); if (fl && r.framed) fl.appendChild(h('span', 'cfrm', img ? 'with frame' : 'no frame'));
+        try { cmpConnect().postMessage({ t: 'ask', id: r.id, question: text, context: ctx, image: img, models: [cmpPicks[0], cmpPicks[1]] }); }
+        catch (e) { cmpPort = null; r.sides.forEach(function (sd, i) { sd.res = { ok: false, error: 'The extension was updated. Reload the page.', attempts: [] }; fillSide(r.cols[i], sd); }); cmpBusy = null; syncSend(); }
+      });
+    });
+  }
+
   // ---------- history ----------
   function renderHistory(filter) {
     var v = ui.vHistory;
@@ -830,20 +1046,41 @@
       var s = h('div', 'search'); ui.hSearch = h('input'); ui.hSearch.type = 'search'; ui.hSearch.name = 'isa-history-search'; ui.hSearch.setAttribute('data-lpignore', 'true'); ui.hSearch.setAttribute('data-form-type', 'other'); ui.hSearch.id = 'isa-hsearch'; ui.hSearch.placeholder = 'Search chats';
       ui.hSearch.setAttribute('aria-label', 'Search chats'); ui.hSearch.autocomplete = 'off';
       ui.hSearch.addEventListener('input', function () { renderHistory(ui.hSearch.value); });
-      s.appendChild(ui.hSearch); v.appendChild(s); ui.hList = h('div'); ui.hList.style.cssText = 'display:flex;flex-direction:column;gap:8px'; v.appendChild(ui.hList);
+      s.appendChild(ui.hSearch);
+      // Clear all asks once more before it empties History.
+      ui.hClear = h('button', 'clearall', 'Clear all'); ui.hClear.type = 'button';
+      ui.hClear.addEventListener('click', function () {
+        if (!ui.hClear.classList.contains('sure')) { ui.hClear.classList.add('sure'); ui.hClear.textContent = 'Clear all chats?'; return; }
+        ui.hClear.classList.remove('sure'); ui.hClear.textContent = 'Clear all';
+        store(false, []); renderHistory(ui.hSearch.value);
+      });
+      s.appendChild(ui.hClear); v.appendChild(s); ui.hList = h('div'); ui.hList.style.cssText = 'display:flex;flex-direction:column;gap:8px'; v.appendChild(ui.hList);
     }
+    if (ui.hClear && !arguments.length) { ui.hClear.classList.remove('sure'); ui.hClear.textContent = 'Clear all'; }
     store(true).then(function (list) {
       clear(ui.hList);
+      ui.hClear.style.display = list.length ? '' : 'none';
       var f = String(filter || '').toLowerCase().trim(), day = '';
       list.filter(function (c) {
         return !f || (c.title + ' ' + c.turns.map(function (t) { return t.q + ' ' + (t.reply ? t.reply.answer : ''); }).join(' ')).toLowerCase().indexOf(f) !== -1;
       }).forEach(function (c) {
         var d = new Date(c.when), label = d.toDateString() === new Date().toDateString() ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
         if (label !== day) { day = label; ui.hList.appendChild(h('div', 'day', label)); }
-        var b = h('button', 'chat'); b.type = 'button';
+        var line = h('div', 'hrow'), b = h('button', 'chat'); b.type = 'button';
         b.appendChild(h('b', '', c.title || c.site || 'Chat')); b.appendChild(h('span', '', c.turns[0] ? c.turns[0].q : ''));
         b.addEventListener('click', function () { stop(); chat = JSON.parse(JSON.stringify(c)); renderChat(); show('chat'); });
-        ui.hList.appendChild(b);
+        var del = h('button', 'del'); del.type = 'button'; del.setAttribute('aria-label', 'Delete chat'); del.title = 'Delete chat';
+        del.appendChild(icon(['M5 7h14', 'M10 7V5h4v2', 'M7 7l1 12h8l1-12']));
+        del.addEventListener('click', function () {
+          store(true).then(function (all) {
+            store(false, all.filter(function (x) { return x.id !== c.id; }));
+            // The chat on screen stays, but is no longer saved under that entry.
+            if (chat.id === c.id) chat.id = newChat().id;
+            renderHistory(ui.hSearch.value);
+          });
+        });
+        line.appendChild(b); line.appendChild(del);
+        ui.hList.appendChild(line);
       });
       if (!ui.hList.firstChild) ui.hList.appendChild(h('div', 'note', f ? 'Nothing found' : 'No chats yet'));
     });
@@ -858,6 +1095,11 @@
     Object.keys((settings && settings.breakModes) || {}).forEach(function (k) { var o = h('option', '', settings.breakModes[k]); o.value = k; if (k === breakNext) o.selected = true; sel.appendChild(o); });
     sel.addEventListener('change', function () { breakNext = sel.value; });
     g.appendChild(row('Break the next reply', sel)); v.appendChild(g);
+    if (inspected.length) {
+      var cl = h('button', 'clearall', 'Clear replies'); cl.type = 'button';
+      cl.addEventListener('click', function () { inspected = []; renderInspect(); });
+      var wrap = h('div', 'tools'); wrap.appendChild(cl); v.appendChild(wrap);
+    }
     if (!inspected.length) v.appendChild(h('div', 'note', 'No replies yet'));
     inspected.forEach(function (it) {
       v.appendChild(h('div', 'iq', it.q));

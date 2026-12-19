@@ -93,7 +93,22 @@
   var PRICES = {
     'gemini-3.8-flash': { input: 0.75, output: 3.75, note: 'introductory price through Dec 31, 2026 ($1.50 / $7.50 from Jan 1, 2027)' },
     'gemini-3.5-flash-lite': { input: 0.30, output: 2.50 },
-    'gemini-3.1-flash-lite': { input: 0.25, output: 1.50 }
+    'gemini-3.1-flash-lite': { input: 0.25, output: 1.50 },
+    // Checked 2026-12-18 on ai.google.dev/gemini-api/docs/pricing (paid tier, standard).
+    'gemini-3.6-flash': { input: 0.75, output: 3.75 },
+    'gemini-4-hydrogen': { input: 1.50, output: 7.50 },
+    'gemini-helium': { input: 1.50, output: 7.50 },
+    'gemini-4-neon': { input: 3.00, output: 15.00 },
+    'gemini-4-carbon': { input: 4.00, output: 20.00 },
+    'gemini-3.1-pro-preview': { input: 2.00, output: 12.00 },
+    'gemini-3-flash-preview': { input: 0.50, output: 3.00 },
+    'gemini-2.5-flash-lite': { input: 0.10, output: 0.40 },
+    'gemini-omni-1.2-flash': { input: 1.50, output: 9.00 },
+    // Claude API list prices, per 1M tokens.
+    'claude-fable-5-2': { input: 8, output: 40 },
+    'claude-opus-5-5': { input: 4, output: 20 },
+    'claude-sonnet-5-5': { input: 2, output: 10 },
+    'claude-haiku-5-5': { input: 0.10, output: 0.50 }
   };
   function price(provider, model) {
     if (provider === 'ollama') return { input: 0, output: 0, note: 'runs on your computer' };

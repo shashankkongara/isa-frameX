@@ -94,62 +94,45 @@
     return true;
   });
 
-  // The Baseline page (assignment.html): runs the task set on two models here, where the keys are, and reports
-  // each step back so the page can show the reply streaming in and fill the table.
+  // Compare: the same question, context and frame go to two models at once. Each answer streams into its own
+  // column with its time, tokens, cost and JSON check. Nothing is done to the player from here.
   api.runtime.onConnect.addListener(function (port) {
-    if (port.name !== 'bench' || !ISA.baseline) return;
+    if (port.name !== 'compare') return;
     var ctl = null, open = true;
     function send(m) { if (open) try { port.postMessage(m); } catch (e) { open = false; } }
     port.onDisconnect.addListener(function () { open = false; if (ctl) ctl.abort(); });
     port.onMessage.addListener(function (msg) {
       if (!msg) return;
       if (msg.t === 'stop') { if (ctl) ctl.abort(); return; }
-      if (msg.t === 'one') return one(msg);
-      if (msg.t !== 'run' || !Array.isArray(msg.models)) return;
+      if (msg.t !== 'ask' || !Array.isArray(msg.models)) return;
       if (ctl) ctl.abort();
-      var mine = ctl = new AbortController(), done = [], picked = [];
+      var mine = ctl = new AbortController(), id = msg.id;
       load().then(function (s) {
-        var models = msg.models.slice(0, 4).filter(function (m) { return m && ISA.providers.PROVIDERS[m.provider] && m.model; }).map(function (m) {
-          return { provider: m.provider, model: String(m.model).slice(0, 120), key: s.keys[m.provider], base: s.bases[m.provider] };
+        var image = okImage(msg.image), question = String(msg.question || '').slice(0, 2000);
+        var history = (msg.history || []).slice(-6).map(function (h) { return { q: String(h.q || ''), a: String(h.a || '') }; });
+        msg.models.slice(0, 2).forEach(function (m, side) {
+          var P = m && ISA.providers.PROVIDERS[m.provider], model = m && String(m.model || '').slice(0, 120);
+          var fail = function (text) { send({ t: 'done', id: id, side: side, result: { ok: false, error: text, attempts: [] } }); };
+          if (!P || !model) return fail('Choose a model.');
+          if (P.needsKey && !s.keys[m.provider]) return fail('Add your ' + P.name + ' key in Settings.');
+          ISA.brain.ask({ question: question, context: msg.context || {}, image: image, history: history,
+            look: function () { return Promise.resolve(image); },
+            call: function (messages, onDelta, onReset) {
+              return ISA.providers.chat({ provider: m.provider, model: model, key: s.keys[m.provider], base: s.bases[m.provider], system: ISA.brain.SYSTEM,
+                messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: false, signal: mine.signal, onReset: onReset }, onDelta);
+            } }, function (type, d) { send({ t: type, id: id, side: side, answer: d.answer, error: d.error }); })
+            .then(function (res) {
+              if (mine.signal.aborted) return send({ t: 'done', id: id, side: side, result: { ok: false, error: 'Stopped.', attempts: [] } });
+              var p = ISA.baseline ? ISA.baseline.price(m.provider, model) : null;
+              send({ t: 'done', id: id, side: side, result: { ok: res.ok, reply: res.reply || null, error: res.error || '', ms: res.ms, firstMs: res.firstMs, usage: res.usage,
+                cost: p && res.usage && res.usage.known !== false ? (res.usage.input * p.input + res.usage.output * p.output) / 1e6 : null,
+                attempts: (res.attempts || []).map(function (a) { return { ok: a.ok, error: a.error || '', raw: String(a.raw || '').slice(0, 6000) }; }) } });
+            }, function (e) {
+              fail(e && e.name === 'AbortError' ? 'Stopped.' : (e && e.isa ? e.message : (e && e.message) || 'That failed.'));
+            });
         });
-        var missing = models.filter(function (m) { return ISA.providers.PROVIDERS[m.provider].needsKey && !m.key; });
-        if (missing.length) return send({ t: 'error', message: 'Add your ' + ISA.providers.PROVIDERS[missing[0].provider].name + ' key first.' });
-        picked = models;
-        return ISA.baseline.run({ models: models, tasks: msg.tasks, breakMode: msg.breakMode || '', signal: mine.signal, gap: msg.gap || 0 }, function (type, d) {
-          if (type === 'row') done.push(d);
-          send({ t: type, data: type === 'row' ? Object.assign({}, d, { attempts: d.attempts.map(function (a) { return { ok: a.ok, error: a.error, raw: String(a.raw || '').slice(0, 4000), damaged: a.damaged }; }) }) : d });
-        }).then(function (out) { send({ t: 'done', summary: out.summary, markdown: ISA.baseline.markdown(out.summary), csv: ISA.baseline.csv(out.rows) }); });
-      }).catch(function (e) {
-        // Stopped part way: the table is made from the tasks that finished.
-        if (e && e.name === 'AbortError') {
-          var models = picked.filter(function (m) { return done.some(function (r) { return r.model === m.model && r.provider === m.provider; }); });
-          var sum = ISA.baseline.summarize(done, models);
-          return send({ t: 'stopped', summary: sum, markdown: ISA.baseline.markdown(sum), csv: ISA.baseline.csv(done) });
-        }
-        send({ t: 'error', message: (e && e.message) || 'The run failed.' });
       });
     });
-    // One question from the page's JSON lab: the raw JSON as it streams, each check, and the reply Isa would use.
-    function one(msg) {
-      if (ctl) ctl.abort();
-      var mine = ctl = new AbortController(), m = msg.model || {};
-      load().then(function (s) {
-        if (!ISA.providers.PROVIDERS[m.provider] || !m.model) throw Object.assign(new Error('Choose a model.'), { isa: true });
-        if (ISA.providers.PROVIDERS[m.provider].needsKey && !s.keys[m.provider]) throw Object.assign(new Error('Add your ' + ISA.providers.PROVIDERS[m.provider].name + ' key first.'), { isa: true });
-        return ISA.brain.ask({ question: String(msg.question || '').slice(0, 2000), context: ISA.baseline.video({ time: 600 }), breakMode: msg.breakMode || '',
-          call: function (messages, onDelta, onReset) {
-            send({ t: 'request' });
-            return ISA.providers.chat({ provider: m.provider, model: String(m.model).slice(0, 120), key: s.keys[m.provider], base: s.bases[m.provider], system: ISA.brain.SYSTEM,
-              messages: messages, schema: ISA.schema.REPLY_SCHEMA, search: false, signal: mine.signal, onReset: function () { send({ t: 'rawReset' }); if (onReset) onReset(); } },
-              function (d) { send({ t: 'raw', text: d }); onDelta(d); });
-          } }, function (type, d) { if (type === 'retry') send({ t: 'retry', error: d.error, message: ISA.brain.retryMessage(d.error) }); })
-          .then(function (res) { send({ t: 'answer', result: { ok: res.ok, reply: res.reply || null, error: res.error || '', ms: res.ms, firstMs: res.firstMs, usage: res.usage,
-            cost: ISA.baseline.cost(m.provider, m.model, res.usage), attempts: res.attempts.map(function (a) { return { ok: a.ok, error: a.error, raw: String(a.raw || '').slice(0, 6000), damaged: a.damaged, sent: a.sent || '' }; }) } }); });
-      }).catch(function (e) {
-        if (e && e.name === 'AbortError') return send({ t: 'stopped' });
-        send({ t: 'error', message: (e && e.message) || 'That failed.' });
-      });
-    }
   });
 
   api.runtime.onConnect.addListener(function (port) {

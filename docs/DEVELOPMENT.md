@@ -241,15 +241,19 @@ Not built: suggestions that appear over the video by themselves.
 - Changing Netflix's player may be against its terms of use; say so in the README.
 
 
-## Assignment version (branch `assignment`)
+## Compare, History clean-up (Beta 1.15, branch `assignment`)
 
-Built on the Beta, named "ISA FrameX Assignment". Adds token counts and timing to every reply (`usage` from each
-provider's stream: Gemini `usageMetadata` incl. thinking, Ollama `prompt_eval_count`/`eval_count`, Claude
-`message_start`/`message_delta`, OpenAI `response.completed`; `brain.ask` returns `ms`, `firstMs`, `usage` summed
-over the retry), the baseline task set (`isa/baseline.js`), the Baseline page (`assignment.html`, runs in the
-worker over a `bench` port so keys stay there; `keyFor` saves a key without switching provider) and
-`tools/baseline.js`. Prices live in `baseline.PRICES` (checked 2026-12-18; Gemini 3.8 Flash's price doubles on
-2027-01-01). A 429 waits 20 s and retries the task twice at most. See `ASSIGNMENT.md`.
+- Compare (header button with two columns): `show('compare')` adds `.wide` to the panel and `place()` sizes it up to
+  820 px, keeping its right edge, so the width and left glide (`.panel.open` transitions `width` and `left`). Leaving
+  Compare adds `.narrowing` for 700 ms so the next view fades in only once the panel is narrow again (no reflowing text).
+- The panel opens a `compare` port; the worker runs `brain.ask` for both models in parallel with the same context and
+  frame (`look` answers with that frame), search off, and posts `delta` / `retry` / `done` per side. Nothing is done to
+  the player; moments can still be clicked. Cost uses `ISA.baseline.price()` (the price table lives in baseline.js).
+- Model menus list every provider with a key, minus models that can't chat (`NOT_CHAT`: image, TTS, transcribe, live,
+  robotics...). Picks and the Frame switch are kept in `isaCompare` in storage.
+- History rows have a delete button; "Clear all" needs a second tap. The Reply inspector has "Clear replies".
+- Views fade up when switched (`.view.on` animation). The old Baseline page and its `bench` port are gone; the
+  terminal tool `tools/baseline.js` remains.
 
 ### Traps found on Netflix (Assignment 1.14)
 - JSON tag: when the Reply inspector is on, every answer gets a "JSON ✓ valid" / "valid after 1 retry" / "✗ rejected twice" tag that opens the raw reply and the check result. The raw copies are not saved in History.
