@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "ISA FrameX Beta",
-  "version": "1.16",
-  "description": "Beta: ISA FrameX with Isa, an assistant for what you are watching on YouTube and Netflix.",
+  "name": "ISA FrameX",
+  "version": "2.0",
+  "description": "Fill the frame, lock the highest quality and ask Isa, an AI assistant, about what you are watching on YouTube and Netflix.",
   "icons": {
     "48": "icons/icon48.png",
     "128": "icons/icon128.png",
@@ -23,7 +23,7 @@
     "<all_urls>"
   ],
   "action": {
-    "default_title": "ISA FrameX Beta",
+    "default_title": "ISA FrameX",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

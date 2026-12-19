@@ -1,6 +1,6 @@
 # Course assignment notes
 
-Where each part of the assignment lives in ISA FrameX Beta:
+Where each part of the assignment lives in ISA FrameX:
 
 1. **Streaming**: the reply appears while it arrives (`extension/isa/providers.js` reads the provider's stream,
    `extension/isa/stream.js` pulls the answer out of the unfinished JSON, the panel shows it).

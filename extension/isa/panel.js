@@ -949,7 +949,7 @@
     if (!pick) return '';
     if (pick.provider === 'ollama') return 'Free, on this computer';
     var p = priceOf(pick.model);
-    return p ? '$' + p.input + ' in \u00b7 $' + p.output + ' out per 1M' : 'Price not listed';
+    return p ? '$' + p.input.toFixed(2) + ' in \u00b7 $' + p.output.toFixed(2) + ' out per 1M tokens' : 'Price not listed';
   }
   function closeMenu() {
     var m = ui.openMenu; if (!m) return;

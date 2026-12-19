@@ -123,10 +123,9 @@ audio and a site cell (Streams kept on Netflix, Best offered on YouTube, the sit
 Highest quality (Netflix and YouTube only), Fill the screen, eight aspect ratios (16:9 first), and the zoom slider
 (100–200%, 1% steps, marks every 5%, labels every 25%). `+`/`−` move the slider while the popup is open.
 
-## Isa, the assistant (Beta, branch `beta/isa`)
+## Isa, the assistant
 
-Isa is the chat assistant from ISA Player, brought to the extension. It lives in `extension/isa/` and is only in
-the Beta copy ("ISA FrameX Beta") until the owner says to merge it.
+Isa is the chat assistant from ISA Player, brought to the extension. It lives in `extension/isa/` (in main since 2.0).
 
 | File | Runs in | Job |
 |---|---|---|
@@ -241,7 +240,7 @@ Not built: suggestions that appear over the video by themselves.
 - Changing Netflix's player may be against its terms of use; say so in the README.
 
 
-## Compare, History clean-up (Beta 1.15, branch `assignment`)
+## Compare, History clean-up (1.15 to 2.0)
 
 - Compare (header button with two columns): `show('compare')` adds `.wide` to the panel and `place()` sizes it up to
   820 px, keeping its right edge, so the width and left glide (`.panel.open` transitions `width` and `left`). Leaving
@@ -264,7 +263,7 @@ Not built: suggestions that appear over the video by themselves.
 - Views fade up when switched (`.view.on` animation). The old Baseline page and its `bench` port are gone; the
   terminal tool `tools/baseline.js` remains.
 
-### Traps found on Netflix (Assignment 1.14)
+### Traps found on Netflix (1.14)
 - JSON tag: when the Reply inspector is on, every answer gets a "JSON ✓ valid" / "valid after 1 retry" / "✗ rejected twice" tag that opens the raw reply and the check result. The raw copies are not saved in History.
 - Netflix stats overlay: Isa asks fill.js for the fill state before each question. That used to call `askPage()`, which opens Netflix's hidden stats panel with a synthetic Ctrl+Alt+Shift+D; the closing key went to Isa's focused host and Isa's key guard swallowed it, so the panel stayed open. Fixes: Isa's query sends `light: true` (no page stats), page.js never targets `isa-ask-host`, and Isa's key guard ignores untrusted (synthetic) key events.
 - Chrome autofill: a password field next to a text field looks like a sign-in form, and on sites with a saved login Chrome filled the site's email and password into Isa's key field and History search. Re-rendering after the save rebuilt the field, Chrome filled it again, and it flickered. The key field is now a text field masked with `-webkit-text-security`, History search is `type=search`, both carry unique names and password-manager ignore attributes, and a value that matches `:autofill` is never saved.
